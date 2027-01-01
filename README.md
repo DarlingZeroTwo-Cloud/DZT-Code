@@ -5,6 +5,19 @@
 
 ![AI 工作台](docs/screenshots/ai-workspace.png)
 
+## 下载安装
+
+最新版本见 [GitHub Releases](https://github.com/DarlingZeroTwo-Cloud/DZT-Code/releases)：
+
+| 平台 | 安装包 | 说明 |
+| --- | --- | --- |
+| Windows | `dzt-code-<版本>-windows-setup.exe` | 安装向导（中文界面，可选桌面快捷方式） |
+| Windows | `dzt-code-<版本>-windows-x64-portable.zip` | 免安装便携版，解压后运行 `dzt_code.exe` |
+| Linux | `dzt-code-<版本>-amd64.deb` | Debian / Ubuntu 安装包，自带全部运行时，仅依赖系统 GTK3 |
+| Linux | `dzt-code-<版本>-linux-x64-portable.tar.gz` | 免安装便携版 |
+
+安装包由 GitHub Actions（[build.yml](.github/workflows/build.yml)）在 tag 推送时自动构建并发布。
+
 ## 核心特性
 
 ### 右侧常驻 AI 分区

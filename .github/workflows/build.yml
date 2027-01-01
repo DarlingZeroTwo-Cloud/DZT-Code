@@ -1,103 +1,71 @@
-name: build-5.0.0
+name: build-dzt-code
 
 on:
   workflow_dispatch:
   push:
     tags:
-      - 'v5.0.0*'
+      - 'v*'
 
 permissions:
   contents: write
 
+env:
+  APP_VERSION: "1.3.0"
+
 jobs:
   build-windows:
+    name: Windows (exe installer + portable zip)
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
 
       - uses: subosito/flutter-action@v2
         with:
+          flutter-version: '3.24.5'
           channel: stable
+          cache: true
 
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-
-      - name: Install deps
-        run: |
-          pip install pyinstaller requests
-          choco install innosetup -y
+      - name: Install Inno Setup language pack deps
+        run: choco install innosetup -y
 
       - name: Build Flutter Windows
+        working-directory: app
         run: |
-          Remove-Item -Recurse -Force app\lib -ErrorAction SilentlyContinue
-          Copy-Item -Recurse app_src\lib app\lib
-          Copy-Item app_src\pubspec.yaml app\pubspec.yaml -Force
-          cd app
           flutter pub get
           flutter build windows --release
         shell: pwsh
 
-      - name: Build Python backend
+      - name: Assemble portable zip
         run: |
-          cd backend
-          pyinstaller --onefile --name darling-backend --noconsole bridge_server.py --collect-all requests
-        shell: pwsh
-
-      - name: Assemble dist
-        run: |
-          $DIST = "dist\darling-ai-5.0.0"
+          $DIST = "dist\dzt-code-${{ env.APP_VERSION }}-windows-x64"
           New-Item -ItemType Directory -Force $DIST | Out-Null
-          New-Item -ItemType Directory -Force "$DIST\backend" | Out-Null
-          New-Item -ItemType Directory -Force "$DIST\plugins" | Out-Null
           Copy-Item -Recurse "app\build\windows\x64\runner\Release\*" $DIST\
-          Copy-Item "backend\dist\darling-backend.exe" "$DIST\backend\"
-          Copy-Item "backend\plugins\*.json" "$DIST\plugins\" -ErrorAction SilentlyContinue
+          Compress-Archive -Path "$DIST\*" -DestinationPath "dzt-code-${{ env.APP_VERSION }}-windows-x64-portable.zip" -Force
+          Get-ChildItem $DIST | Select-Object Name, Length
         shell: pwsh
 
-      - name: Download Node24 + install dsh runtime (offline bundle)
+      - name: Build installer (Chinese UI, setup exe)
         run: |
-          $RT = "$env:GITHUB_WORKSPACE\dist\darling-ai-5.0.0\runtime"
-          New-Item -ItemType Directory -Force $RT\node | Out-Null
-          New-Item -ItemType Directory -Force $RT\dsh | Out-Null
-          Invoke-WebRequest -Uri "https://nodejs.org/dist/v24.10.0/node-v24.10.0-win-x64.zip" -OutFile node24.zip
-          Expand-Archive node24.zip -DestinationPath _node24
-          Copy-Item "_node24\node-v24.10.0-win-x64\*" "$RT\node\" -Recurse
-          Push-Location $RT\dsh
-          & "$RT\node\node.exe" "$RT\node\node_modules\npm\bin\npm-cli.js" init -y | Out-Null
-          & "$RT\node\node.exe" "$RT\node\node_modules\npm\bin\npm-cli.js" install @deepseek-ai/dsh@0.2.1-rc.2 --no-audit --no-fund 2>&1 | Select-Object -Last 1
-          Pop-Location
-          Remove-Item -Recurse -Force _node24, node24.zip
-        shell: pwsh
-
-      - name: Pack portable zip
-        run: |
-          Compress-Archive -Path "dist\darling-ai-5.0.0\*" -DestinationPath "darling-ai-5.0.0-portable.zip" -Force
-        shell: pwsh
-
-      - name: Build installer (Chinese UI)
-        run: |
-          # 中文语言文件已随仓库提交（带 UTF-8 BOM，ISCC 才能正确识别）
           $langFile = "$env:GITHUB_WORKSPACE\installer\ChineseSimplified.isl"
           Write-Host "Language file: $langFile"
           $langLine = "Name: `"chinesesimplified`"; MessagesFile: `"$langFile`""
           $iss = @"
-          #define MyAppName "darling-ai"
-          #define MyAppVersion "5.0.0"
-          #define MyAppPublisher "darling"
-          #define MyAppExeName "darling_ai.exe"
+          #define MyAppName "DZT Code"
+          #define MyAppVersion "${{ env.APP_VERSION }}"
+          #define MyAppPublisher "DZT"
+          #define MyAppExeName "dzt_code.exe"
           [Setup]
-          AppId={{8F3A2B1E-4C5D-7E8F-9A0B-1C2D3E4F5A6B}}
+          AppId={{7D4A9E21-3B6C-4F8D-A1E2-5C9B0D7E4A31}}
           AppName={#MyAppName}
           AppVersion={#MyAppVersion}
           AppPublisher={#MyAppPublisher}
-          AppVerName=darling-ai {#MyAppVersion}
-          DefaultDirName={autopf}\darling-ai
-          DefaultGroupName=darling-ai
+          AppVerName=DZT Code {#MyAppVersion}
+          DefaultDirName={autopf}\DZT Code
+          DefaultGroupName=DZT Code
           AllowNoIcons=yes
           DisableProgramGroupPage=yes
           OutputDir=.
-          OutputBaseFilename=darling-ai-5.0.0-setup
+          OutputBaseFilename=dzt-code-${{ env.APP_VERSION }}-windows-setup
           Compression=lzma2
           SolidCompression=yes
           WizardStyle=modern
@@ -109,15 +77,15 @@ jobs:
           [Languages]
           $langLine
           [Tasks]
-          Name: "desktopicon"; Description: "Create desktop shortcut"; GroupDescription: "Additional tasks:"; Flags: checkedonce
+          Name: "desktopicon"; Description: "创建桌面快捷方式"; GroupDescription: "附加任务："; Flags: checkedonce
           [Files]
-          Source: "dist\darling-ai-5.0.0\*"; DestDir: "{app}"; Flags: recursesubdirs createallsubdirs
+          Source: "dist\dzt-code-${{ env.APP_VERSION }}-windows-x64\*"; DestDir: "{app}"; Flags: recursesubdirs createallsubdirs
           [Icons]
-          Name: "{group}\darling-ai"; Filename: "{app}\{#MyAppExeName}"
-          Name: "{group}\Uninstall darling-ai"; Filename: "{uninstallexe}"
-          Name: "{commondesktop}\darling-ai"; Filename: "{app}\{#MyAppExeName}"; Tasks: desktopicon
+          Name: "{group}\DZT Code"; Filename: "{app}\{#MyAppExeName}"
+          Name: "{group}\Uninstall DZT Code"; Filename: "{uninstallexe}"
+          Name: "{commondesktop}\DZT Code"; Filename: "{app}\{#MyAppExeName}"; Tasks: desktopicon
           [Run]
-          Filename: "{app}\{#MyAppExeName}"; Description: "Launch darling-ai"; Flags: nowait postinstall skipifsilent
+          Filename: "{app}\{#MyAppExeName}"; Description: "启动 DZT Code"; Flags: nowait postinstall skipifsilent
           [UninstallDelete]
           Type: filesandordirs; Name: "{app}\*"
           Type: dirifempty; Name: "{app}"
@@ -125,8 +93,7 @@ jobs:
           procedure KillAppProcesses;
           var R: Integer;
           begin
-            Exec('taskkill.exe', '/F /IM darling_ai.exe /T', '', SW_HIDE, ewWaitUntilTerminated, R);
-            Exec('taskkill.exe', '/F /IM darling-backend.exe /T', '', SW_HIDE, ewWaitUntilTerminated, R);
+            Exec('taskkill.exe', '/F /IM dzt_code.exe /T', '', SW_HIDE, ewWaitUntilTerminated, R);
             Sleep(600);
           end;
           function PrepareToInstall(var NeedsRestart: Boolean): String;
@@ -138,156 +105,131 @@ jobs:
           & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" build-installer.iss
         shell: pwsh
 
+      - name: Verify artifacts
+        run: |
+          Get-ChildItem "dzt-code-${{ env.APP_VERSION }}-windows-x64-portable.zip", "dzt-code-${{ env.APP_VERSION }}-windows-setup.exe" | Select-Object Name, Length
+          Get-ChildItem "dist\dzt-code-${{ env.APP_VERSION }}-windows-x64\dzt_code.exe" | Select-Object Name, Length
+        shell: pwsh
+
       - name: Upload windows artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: darling-ai-5.0.0-windows
+          name: dzt-code-windows
           path: |
-            darling-ai-5.0.0-portable.zip
-            darling-ai-5.0.0-setup.exe
+            dzt-code-${{ env.APP_VERSION }}-windows-x64-portable.zip
+            dzt-code-${{ env.APP_VERSION }}-windows-setup.exe
 
       - name: Release upload (Windows)
         uses: softprops/action-gh-release@v2
         with:
           files: |
-            darling-ai-5.0.0-portable.zip
-            darling-ai-5.0.0-setup.exe
+            dzt-code-${{ env.APP_VERSION }}-windows-x64-portable.zip
+            dzt-code-${{ env.APP_VERSION }}-windows-setup.exe
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
   build-linux:
+    name: Linux (deb + tar.gz)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
       - uses: subosito/flutter-action@v2
         with:
+          flutter-version: '3.24.5'
           channel: stable
+          cache: true
 
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-
-      - name: Install deps
+      - name: Install build deps
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq libgtk-3-dev ninja-build pkg-config liblzma-dev cmake build-essential
-          pip install pyinstaller requests
 
       - name: Build Flutter Linux
+        working-directory: app
         run: |
-          rm -rf app/lib
-          cp -r app_src/lib app/lib
-          cp app_src/pubspec.yaml app/pubspec.yaml
-          cd app
           flutter pub get
-          if [ ! -d linux ]; then flutter create --platforms=linux .; fi
-          sed -i 's/set(BINARY_NAME "app")/set(BINARY_NAME "darling_ai")/' linux/CMakeLists.txt
-          sed -i 's/gtk_window_set_title(window, "app")/gtk_window_set_title(window, "darling-ai")/' linux/runner/my_application.cc || true
           flutter build linux --release
 
-      - name: Build Python backend
+      - name: Assemble portable tar.gz
         run: |
-          cd backend
-          pyinstaller --onefile --name darling-backend --noconsole bridge_server.py \
-            --collect-all requests
-
-      - name: Download Node24 + install dsh runtime (offline bundle)
-        run: |
-          RT="$GITHUB_WORKSPACE/runtime-bundle"
-          mkdir -p $RT/node $RT/dsh
-          curl -sL -o node24.tar.xz "https://nodejs.org/dist/v24.10.0/node-v24.10.0-linux-x64.tar.xz"
-          mkdir -p _node24
-          tar -xf node24.tar.xz -C _node24
-          cp -r _node24/node-v24.10.0-linux-x64/* $RT/node/
-          cd $RT/dsh
-          $RT/node/bin/node $RT/node/lib/node_modules/npm/bin/npm-cli.js init -y >/dev/null 2>&1
-          $RT/node/bin/node $RT/node/lib/node_modules/npm/bin/npm-cli.js install @deepseek-ai/dsh@0.2.1-rc.2 --no-audit --no-fund 2>&1 | tail -1
-          cd -
-          rm -rf _node24 node24.tar.xz
-
-      - name: Assemble tar.gz
-        run: |
-          DIST=dist/darling-ai-5.0.0
+          DIST=dist/dzt-code-${{ env.APP_VERSION }}-linux-x64
           rm -rf dist
-          mkdir -p $DIST/backend $DIST/plugins
+          mkdir -p $DIST
           cp -r app/build/linux/x64/release/bundle/. $DIST/
-          cp backend/dist/darling-backend $DIST/backend/
-          chmod +x $DIST/backend/darling-backend
-          cp backend/plugins/*.json $DIST/plugins/ 2>/dev/null || true
-          cp -r "$GITHUB_WORKSPACE/runtime-bundle" $DIST/runtime
-          chmod +x $DIST/runtime/node/bin/node
+          tar czf dzt-code-${{ env.APP_VERSION }}-linux-x64-portable.tar.gz -C dist dzt-code-${{ env.APP_VERSION }}-linux-x64
           du -sh $DIST
-          tar czf darling-ai-5.0.0-linux-x64.tar.gz dist/
 
-      - name: Build deb package (all runtime deps bundled, offline install)
+      - name: Build deb package (bundled runtime, offline install)
         run: |
-          DIST=dist/darling-ai-5.0.0
-          PKG=darling-ai_5.0.0_amd64
+          PKG=dzt-code_${{ env.APP_VERSION }}_amd64
           rm -rf $PKG
-          mkdir -p $PKG/DEBIAN $PKG/usr/share/darling-ai $PKG/usr/bin $PKG/usr/share/applications
-          # 应用本体（Flutter bundle 自带全部 Flutter 库；backend 为 PyInstaller onefile，自带 Python 解释器）
-          cp -r $DIST/. $PKG/usr/share/darling-ai/
-          # 启动命令：darling-ai
-          cat > $PKG/usr/bin/darling-ai <<'EOS'
+          mkdir -p $PKG/DEBIAN $PKG/usr/share/dzt_code $PKG/usr/bin $PKG/usr/share/applications $PKG/usr/share/icons/hicolor/256x256/apps
+          # 应用本体：Flutter bundle 自带全部 Flutter 运行库，无需联网装 Flutter
+          cp -r app/build/linux/x64/release/bundle/. $PKG/usr/share/dzt_code/
+          # 启动命令
+          cat > $PKG/usr/bin/dzt-code <<'EOS'
           #!/bin/sh
-          exec /usr/share/darling-ai/darling_ai "$@"
+          exec /usr/share/dzt_code/dzt_code "$@"
           EOS
-          chmod +x $PKG/usr/bin/darling-ai
+          chmod +x $PKG/usr/bin/dzt-code
           # 桌面入口
-          cat > $PKG/usr/share/applications/darling-ai.desktop <<'EOS'
+          cat > $PKG/usr/share/applications/dzt-code.desktop <<'EOS'
           [Desktop Entry]
-          Name=darling-ai
-          Comment=DARLING-AI desktop AI assistant
-          Exec=/usr/share/darling-ai/darling_ai
+          Name=DZT Code
+          Comment=AI-first code editor
+          Exec=/usr/share/dzt_code/dzt_code
+          Icon=dzt-code
+          Terminal=false
           Type=Application
-          Categories=Utility;
+          Categories=Development;Utility;
+          StartupWMClass=dzt_code
           EOS
-          # control：仅声明最基础的 GTK 系统库（绝大多数发行版自带，无需联网装 Python/Flutter）
+          # 图标
+          cp app/assets/icon.png $PKG/usr/share/icons/hicolor/256x256/apps/dzt-code.png
+          chmod 644 $PKG/usr/share/applications/dzt-code.desktop $PKG/usr/share/icons/hicolor/256x256/apps/dzt-code.png
+          # control：只声明 GTK3（绝大多数发行版自带）
           cat > $PKG/DEBIAN/control <<'EOS'
-          Package: darling-ai
-          Version: 5.0.0
+          Package: dzt-code
+          Version: ${{ env.APP_VERSION }}
           Section: utils
           Priority: optional
           Architecture: amd64
-          Maintainer: darling
+          Maintainer: DZT Code <dzt@localhost>
           Depends: libgtk-3-0 (>= 3.24)
-          Description: DARLING-AI desktop AI assistant
+          Description: DZT Code - AI-first code editor
+           DZT Code is an AI-first code editor built with Flutter, featuring
+           VS Code style UI, unlimited local context, streaming AI chat,
+           code completion and 3D model preview.
           EOS
-          chmod +x $PKG/usr/share/darling-ai/darling_ai
-          chmod +x $PKG/usr/share/darling-ai/backend/darling-backend
-          chmod 644 $PKG/usr/share/applications/darling-ai.desktop
-          dpkg-deb --build --root-owner-group $PKG darling-ai-5.0.0-amd64.deb
+          dpkg-deb --build --root-owner-group $PKG dzt-code-${{ env.APP_VERSION }}-amd64.deb
 
       - name: Verify deb package (install + dependency check)
         run: |
           echo "===== dpkg-deb info ====="
-          dpkg-deb --info darling-ai-5.0.0-amd64.deb
-          echo "===== contents (head) ====="
-          dpkg-deb --contents darling-ai-5.0.0-amd64.deb | head -20
+          dpkg-deb --info dzt-code-${{ env.APP_VERSION }}-amd64.deb | head -20
           echo "===== actually install ====="
-          sudo dpkg -i darling-ai-5.0.0-amd64.deb
-          which darling-ai
-          dpkg -s darling-ai | grep -E "Package|Version|Status"
+          sudo dpkg -i dzt-code-${{ env.APP_VERSION }}-amd64.deb
+          which dzt-code
+          dpkg -s dzt-code | grep -E "Package|Version|Status"
           echo "===== dependency check (ldd) ====="
-          ldd /usr/share/darling-ai/darling_ai 2>&1 | grep -i "not found" && { echo "GUI LIBS MISSING"; exit 1; } || echo "GUI libs OK"
-          ldd /usr/share/darling-ai/backend/darling-backend 2>&1 | grep -i "not found" && { echo "BACKEND LIBS MISSING"; exit 1; } || echo "Backend libs OK"
-          echo "===== tar.gz lib check ====="
-          tar tzf darling-ai-5.0.0-linux-x64.tar.gz | head -10
+          ldd /usr/share/dzt_code/dzt_code 2>&1 | grep -i "not found" && { echo "GUI LIBS MISSING"; exit 1; } || echo "GUI libs OK"
+          echo "===== tar.gz check ====="
+          tar tzf dzt-code-${{ env.APP_VERSION }}-linux-x64-portable.tar.gz | head -5
 
       - name: Upload linux artifact
         uses: actions/upload-artifact@v4
         with:
-          name: darling-ai-5.0.0-linux
+          name: dzt-code-linux
           path: |
-            darling-ai-5.0.0-linux-x64.tar.gz
-            darling-ai-5.0.0-amd64.deb
+            dzt-code-${{ env.APP_VERSION }}-linux-x64-portable.tar.gz
+            dzt-code-${{ env.APP_VERSION }}-amd64.deb
 
       - name: Release upload (Linux)
         uses: softprops/action-gh-release@v2
         with:
           files: |
-            darling-ai-5.0.0-linux-x64.tar.gz
-            darling-ai-5.0.0-amd64.deb
+            dzt-code-${{ env.APP_VERSION }}-linux-x64-portable.tar.gz
+            dzt-code-${{ env.APP_VERSION }}-amd64.deb
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

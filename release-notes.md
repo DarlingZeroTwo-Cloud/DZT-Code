@@ -1,5 +1,17 @@
 # DZT Code 发布说明
 
+## v1.3.0 — 桌面安装包发布（Windows exe / Linux deb）
+
+### 新增
+- **Windows 安装包**：Inno Setup 中文安装向导 `dzt-code-1.3.0-windows-setup.exe`（可选桌面快捷方式、开始菜单、卸载），另附免安装便携版 zip
+- **Linux deb 包**：`dzt-code-1.3.0-amd64.deb`，安装到 `/usr/share/dzt_code`，提供 `dzt-code` 命令、桌面入口与 hicolor 图标；自带全部 Flutter 运行时，仅依赖系统 GTK3，离线可装
+- **Linux 便携包**：`dzt-code-1.3.0-linux-x64-portable.tar.gz`
+- **CI 自动发布**：`.github/workflows/build.yml`，推送 `v*` tag 后自动构建 Windows（setup exe + portable zip）与 Linux（deb + tar.gz）并上传到 GitHub Release
+- Linux 桌面 runner（GTK3）：窗口标题、应用 ID、随包图标
+
+### 改进
+- Windows 可执行文件更名为 `dzt_code.exe`（窗口标题、版本资源均为 DZT Code）
+
 ## v1.2.0 — 生成中发送：排队 / 插话
 
 ### 新增
