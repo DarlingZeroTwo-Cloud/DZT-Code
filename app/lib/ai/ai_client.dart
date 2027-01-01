@@ -260,8 +260,10 @@ class AiClient {
         final body = await utf8.decoder.bind(resp).join();
         throw AiException(_extractError(resp.statusCode, body));
       }
-      final lines =
-          resp.transform(utf8.decoder).transform(const LineSplitter());
+      // allowMalformed: true 防止单个网络分片截断多字节 UTF-8 字符时抛异常丢内容
+      final lines = resp
+          .transform(const Utf8Decoder(allowMalformed: true))
+          .transform(const LineSplitter());
       await for (final line in lines) {
         final t = line.trim();
         if (t.isEmpty || t.startsWith(':')) continue;

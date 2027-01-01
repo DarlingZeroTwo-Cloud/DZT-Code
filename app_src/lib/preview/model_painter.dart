@@ -14,6 +14,7 @@ class ModelPainter extends CustomPainter {
   final double zoom;
   final Color? tint;
   final bool wireframe;
+  final Color wireframeColor;
 
   ModelPainter({
     required this.model,
@@ -22,6 +23,7 @@ class ModelPainter extends CustomPainter {
     required this.zoom,
     this.tint,
     this.wireframe = false,
+    this.wireframeColor = const Color(0x99C8D6E5),
   });
 
   @override
@@ -76,7 +78,7 @@ class ModelPainter extends CustomPainter {
         ..strokeWidth = 0.8
         ..color = tint != null
             ? tint!.withAlpha(190)
-            : const Color(0x99C8D6E5);
+            : wireframeColor;
       final path = Path();
       for (final f in order) {
         final a = model.indices[f * 3];
@@ -163,6 +165,7 @@ class ModelPainter extends CustomPainter {
         oldDelegate.pitchRad != pitchRad ||
         oldDelegate.zoom != zoom ||
         oldDelegate.tint != tint ||
-        oldDelegate.wireframe != wireframe;
+        oldDelegate.wireframe != wireframe ||
+        oldDelegate.wireframeColor != wireframeColor;
   }
 }

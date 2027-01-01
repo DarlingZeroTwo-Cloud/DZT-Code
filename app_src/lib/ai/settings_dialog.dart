@@ -89,7 +89,7 @@ class _SettingsDialogState extends State<SettingsDialog> {
                     tooltip: '关闭',
                     iconSize: 18,
                     color: p.titleBarFg,
-                    hoverBg: alphaColor(Colors.white, 0.1),
+                    hoverBg: p.isDark ? alphaColor(Colors.white, 0.1) : alphaColor(Colors.black, 0.06),
                     onTap: () => Navigator.pop(context),
                   ),
                 ],
@@ -701,13 +701,19 @@ class _ProvidersPageState extends State<_ProvidersPage> {
                         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
                         decoration: BoxDecoration(
                           color: _statusError
-                              ? const Color(0xFF3A1D1D)
-                              : alphaColor(const Color(0xFF10B981), 0.12),
+                              ? (p.isDark ? const Color(0xFF3A1D1D) : const Color(0xFFFFF0EF))
+                              : alphaColor(
+                                  p.isDark ? const Color(0xFF10B981) : const Color(0xFF16825D),
+                                  0.12,
+                                ),
                           borderRadius: BorderRadius.circular(4),
                           border: Border.all(
                             color: _statusError
-                                ? const Color(0xFF7A2E2E)
-                                : alphaColor(const Color(0xFF10B981), 0.4),
+                                ? (p.isDark ? const Color(0xFF7A2E2E) : const Color(0xFFF0B7B0))
+                                : alphaColor(
+                                    p.isDark ? const Color(0xFF10B981) : const Color(0xFF16825D),
+                                    0.4,
+                                  ),
                           ),
                         ),
                         child: SelectableText(
@@ -716,7 +722,7 @@ class _ProvidersPageState extends State<_ProvidersPage> {
                             fontSize: 11.5,
                             height: 1.4,
                             color: _statusError
-                                ? const Color(0xFFF2B8B5)
+                                ? (p.isDark ? const Color(0xFFF2B8B5) : const Color(0xFF8E1F1A))
                                 : alphaColor(p.editorFg, 0.85),
                           ),
                         ),
@@ -796,7 +802,7 @@ class _ProviderTileState extends State<_ProviderTile> {
           padding: const EdgeInsets.fromLTRB(9, 7, 8, 7),
           decoration: BoxDecoration(
             color: widget.selected
-                ? const Color(0xFF37373D)
+                ? p.listActiveBg
                 : (_hover ? alphaColor(p.editorFg, 0.06) : Colors.transparent),
             borderRadius: BorderRadius.circular(4),
           ),
@@ -821,12 +827,12 @@ class _ProviderTileState extends State<_ProviderTile> {
                     Container(
                       padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
                       decoration: BoxDecoration(
-                        color: const Color(0xFF0E639C),
+                        color: p.buttonBg,
                         borderRadius: BorderRadius.circular(3),
                       ),
-                      child: const Text(
+                      child: Text(
                         '当前',
-                        style: TextStyle(fontSize: 9.5, color: Colors.white),
+                        style: TextStyle(fontSize: 9.5, color: p.buttonFg),
                       ),
                     ),
                 ],
@@ -1436,7 +1442,11 @@ class _ContextPageState extends State<_ContextPage> {
                               ),
                               TextButton(
                                 onPressed: () => Navigator.pop(ctx, true),
-                                style: TextButton.styleFrom(foregroundColor: const Color(0xFFF48771)),
+                                style: TextButton.styleFrom(
+                                  foregroundColor: p.isDark
+                                      ? const Color(0xFFF48771)
+                                      : const Color(0xFFC72E29),
+                                ),
                                 child: const Text('清空'),
                               ),
                             ],
@@ -1751,7 +1761,7 @@ class _InfoCard extends StatelessWidget {
         children: [
           Padding(
             padding: const EdgeInsets.only(top: 1),
-            child: Icon(icon, size: 15, color: const Color(0xFF3794FF)),
+            child: Icon(icon, size: 15, color: p.link),
           ),
           const SizedBox(width: 8),
           Expanded(
@@ -1798,11 +1808,11 @@ class _ContextRule extends StatelessWidget {
             height: 20,
             alignment: Alignment.center,
             decoration: BoxDecoration(
-              color: alphaColor(const Color(0xFF3794FF), 0.18),
+              color: alphaColor(p.link, 0.18),
               shape: BoxShape.circle,
             ),
             child: Text(index,
-                style: const TextStyle(fontSize: 11, color: Color(0xFF3794FF), fontWeight: FontWeight.w700)),
+                style: TextStyle(fontSize: 11, color: p.link, fontWeight: FontWeight.w700)),
           ),
           const SizedBox(width: 10),
           Expanded(
@@ -1847,7 +1857,7 @@ class _StatCard extends StatelessWidget {
       ),
       child: Row(
         children: [
-          Icon(icon, size: 20, color: const Color(0xFF3794FF)),
+          Icon(icon, size: 20, color: p.link),
           const SizedBox(width: 10),
           Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -1994,11 +2004,15 @@ class _SmallButton extends StatelessWidget {
           height: 30,
           padding: const EdgeInsets.symmetric(horizontal: 11),
           decoration: BoxDecoration(
-            color: danger ? alphaColor(const Color(0xFFE53935), 0.12) : alphaColor(p.editorFg, 0.06),
+            color: danger
+                ? alphaColor(p.isDark ? const Color(0xFFE53935) : const Color(0xFFC72E29),
+                    p.isDark ? 0.12 : 0.08)
+                : alphaColor(p.editorFg, 0.06),
             borderRadius: BorderRadius.circular(3),
             border: Border.all(
               color: danger
-                  ? alphaColor(const Color(0xFFE53935), 0.6)
+                  ? alphaColor(p.isDark ? const Color(0xFFE53935) : const Color(0xFFC72E29),
+                      p.isDark ? 0.6 : 0.45)
                   : alphaColor(p.editorFg, 0.2),
             ),
           ),
@@ -2008,7 +2022,9 @@ class _SmallButton extends StatelessWidget {
               fontSize: 12,
               color: onTap == null
                   ? alphaColor(p.editorFg, 0.35)
-                  : (danger ? const Color(0xFFF48771) : p.editorFg),
+                  : (danger
+                      ? (p.isDark ? const Color(0xFFF48771) : const Color(0xFFC72E29))
+                      : p.editorFg),
             ),
           ),
         ),
@@ -2124,20 +2140,20 @@ class _ModelChip extends StatelessWidget {
           padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
           decoration: BoxDecoration(
             color: selected
-                ? const Color(0xFF0E639C)
-                : (checked ? alphaColor(const Color(0xFF3794FF), 0.12) : alphaColor(p.editorFg, 0.05)),
+                ? p.buttonBg
+                : (checked ? alphaColor(p.link, 0.12) : alphaColor(p.editorFg, 0.05)),
             borderRadius: BorderRadius.circular(3),
             border: Border.all(
               color: selected
-                  ? const Color(0xFF0E639C)
-                  : (checked ? const Color(0xFF3794FF) : alphaColor(p.editorFg, 0.14)),
+                  ? p.buttonBg
+                  : (checked ? p.link : alphaColor(p.editorFg, 0.14)),
             ),
           ),
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
               if (checked && !selected) ...[
-                Icon(Icons.check, size: 11, color: const Color(0xFF3794FF)),
+                Icon(Icons.check, size: 11, color: p.link),
                 const SizedBox(width: 3),
               ],
               Text(
@@ -2145,8 +2161,8 @@ class _ModelChip extends StatelessWidget {
                 style: TextStyle(
                   fontSize: 11,
                   color: selected
-                      ? Colors.white
-                      : (checked ? const Color(0xFF8CC8FF) : alphaColor(p.editorFg, 0.78)),
+                      ? p.buttonFg
+                      : (checked ? p.link : alphaColor(p.editorFg, 0.78)),
                 ),
               ),
             ],

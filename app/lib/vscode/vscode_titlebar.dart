@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../window_channel.dart';
 import 'vscode_theme.dart';
 import 'vscode_widgets.dart';
 
@@ -166,7 +167,7 @@ class VscodeTitleBar extends StatelessWidget {
                     items: (m['items'] as List).cast<_MenuEntry>(),
                     onAction: onAction,
                   ),
-                const Spacer(),
+                const Expanded(child: _TitleDragArea()),
               ],
             ),
             if (MediaQuery.of(context).size.width >= 760)
@@ -196,7 +197,7 @@ class VscodeTitleBar extends StatelessWidget {
                         color: previewVisible
                             ? p.link
                             : alphaColor(p.titleBarFg, 0.7),
-                        hoverBg: alphaColor(Colors.white, 0.10),
+                        hoverBg: hoverHighlight(p),
                         onTap: onTogglePreview,
                       ),
                     ),
@@ -208,7 +209,7 @@ class VscodeTitleBar extends StatelessWidget {
                         tooltip: aiVisible ? '收起 AI 面板 (Ctrl+Shift+A)' : '展开 AI 面板 (Ctrl+Shift+A)',
                         iconSize: 16,
                         color: aiVisible ? p.link : alphaColor(p.titleBarFg, 0.7),
-                        hoverBg: alphaColor(Colors.white, 0.10),
+                        hoverBg: hoverHighlight(p),
                         onTap: onToggleAi,
                       ),
                     ),
@@ -332,7 +333,7 @@ class _MenuButtonState extends State<_MenuButton> {
           height: 35,
           padding: const EdgeInsets.symmetric(horizontal: 8),
           alignment: Alignment.center,
-          color: _hover ? alphaColor(Colors.white, 0.10) : Colors.transparent,
+          color: _hover ? hoverHighlight(p) : Colors.transparent,
           child: Text(
             widget.label,
             style: TextStyle(fontSize: 12.5, color: p.titleBarFg),
@@ -371,7 +372,7 @@ class _WindowButtonState extends State<_WindowButton> {
   Widget build(BuildContext context) {
     final p = widget.palette;
     final bg = _hover
-        ? (widget.danger ? const Color(0xFFE81123) : alphaColor(Colors.white, 0.10))
+        ? (widget.danger ? const Color(0xFFE81123) : hoverHighlight(p))
         : Colors.transparent;
     return Tooltip(
       message: widget.tooltip,
@@ -396,6 +397,28 @@ class _WindowButtonState extends State<_WindowButton> {
           ),
         ),
       ),
+    );
+  }
+}
+
+/// 主题感知的悬停高亮（深色用白透明，浅色用黑透明）。
+Color hoverHighlight(VSCodePalette p) =>
+    p.isDark ? alphaColor(Colors.white, 0.10) : alphaColor(Colors.black, 0.06);
+
+/// 标题栏空白区域：拖动整个窗口。
+class _TitleDragArea extends StatelessWidget {
+  const _TitleDragArea();
+
+  @override
+  Widget build(BuildContext context) {
+    return Listener(
+      onPointerDown: (_) {},
+      onPointerMove: (e) {
+        if (e.buttons == 1) {
+          WindowChannel.move(e.delta.dx, e.delta.dy);
+        }
+      },
+      child: MouseRegion(cursor: SystemMouseCursors.move),
     );
   }
 }

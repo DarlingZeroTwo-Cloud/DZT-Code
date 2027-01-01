@@ -5,6 +5,7 @@ import '../vscode/vscode_theme.dart';
 import '../vscode/vscode_widgets.dart';
 import 'ai_controller.dart';
 import 'ai_models.dart';
+import 'markdown_view.dart';
 
 /// 右侧常驻 AI 分区。
 class AiPanel extends StatefulWidget {
@@ -317,7 +318,7 @@ class _AiPanelState extends State<AiPanel> {
             color: ai.isStreaming
                 ? alphaColor(p.sideBarFg, 0.3)
                 : alphaColor(p.sideBarFg, 0.82),
-            hoverBg: alphaColor(Colors.white, 0.08),
+            hoverBg: panelHover(p),
             onTap: ai.isStreaming
                 ? null
                 : () {
@@ -330,7 +331,7 @@ class _AiPanelState extends State<AiPanel> {
             tooltip: '本地对话历史',
             iconSize: 17,
             color: alphaColor(p.sideBarFg, 0.82),
-            hoverBg: alphaColor(Colors.white, 0.08),
+            hoverBg: panelHover(p),
             onTap: _openHistory,
           ),
           VscodeIconButton(
@@ -338,7 +339,7 @@ class _AiPanelState extends State<AiPanel> {
             tooltip: 'AI 设置',
             iconSize: 17,
             color: alphaColor(p.sideBarFg, 0.82),
-            hoverBg: alphaColor(Colors.white, 0.08),
+            hoverBg: panelHover(p),
             onTap: widget.onOpenSettings,
           ),
           VscodeIconButton(
@@ -346,7 +347,7 @@ class _AiPanelState extends State<AiPanel> {
             tooltip: '收起 AI 面板 (Ctrl+Shift+A)',
             iconSize: 17,
             color: alphaColor(p.sideBarFg, 0.6),
-            hoverBg: alphaColor(Colors.white, 0.08),
+            hoverBg: panelHover(p),
             onTap: widget.onCollapse,
           ),
         ],
@@ -398,28 +399,35 @@ class _AiPanelState extends State<AiPanel> {
       margin: const EdgeInsets.fromLTRB(10, 8, 10, 0),
       padding: const EdgeInsets.fromLTRB(10, 8, 6, 8),
       decoration: BoxDecoration(
-        color: const Color(0xFF3A1D1D),
+        color: p.isDark ? const Color(0xFF3A1D1D) : const Color(0xFFFFF0EF),
         borderRadius: BorderRadius.circular(6),
-        border: Border.all(color: const Color(0xFF7A2E2E)),
+        border: Border.all(
+          color: p.isDark ? const Color(0xFF7A2E2E) : const Color(0xFFF0B7B0),
+        ),
       ),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Padding(
-            padding: EdgeInsets.only(top: 1),
-            child: Icon(Icons.error_outline, size: 15, color: Color(0xFFF48771)),
+          Padding(
+            padding: const EdgeInsets.only(top: 1),
+            child: Icon(Icons.error_outline, size: 15,
+                color: p.isDark ? const Color(0xFFF48771) : const Color(0xFFC72E29)),
           ),
           const SizedBox(width: 7),
           Expanded(
             child: Text(
               ai.lastError!,
-              style: const TextStyle(fontSize: 12, height: 1.4, color: Color(0xFFF2B8B5)),
+              style: TextStyle(
+                fontSize: 12,
+                height: 1.4,
+                color: p.isDark ? const Color(0xFFF2B8B5) : const Color(0xFF8E1F1A),
+              ),
             ),
           ),
           VscodeIconButton(
             icon: Icons.close,
             iconSize: 13,
-            color: const Color(0xFFF2B8B5),
+            color: p.isDark ? const Color(0xFFF2B8B5) : const Color(0xFF8E1F1A),
             padding: const EdgeInsets.all(3),
             onTap: ai.clearError,
           ),
@@ -434,9 +442,17 @@ class _AiPanelState extends State<AiPanel> {
       children.add(_buildWelcome(p, accent));
     } else {
       for (final m in ai.messages) {
-        if (m.role == 'system') continue;
+        if (m.role == 'system' || m.internal) continue;
         if (m.role == 'user') {
-          children.add(_UserBubble(palette: p, accent: accent, text: m.content));
+          if (m.content.startsWith(kCommandResultTag)) {
+            children.add(_CommandResultCard(
+              palette: p,
+              accent: accent,
+              text: m.content,
+            ));
+          } else {
+            children.add(_UserBubble(palette: p, accent: accent, text: m.content));
+          }
         } else {
           children.add(_AssistantMessage(
             palette: p,
@@ -683,12 +699,18 @@ class _AiPanelState extends State<AiPanel> {
                       width: 30,
                       height: 30,
                       decoration: BoxDecoration(
-                        color: alphaColor(const Color(0xFFE53935), 0.18),
+                        color: alphaColor(
+                          p.isDark ? const Color(0xFFE53935) : const Color(0xFFC72E29),
+                          p.isDark ? 0.18 : 0.10,
+                        ),
                         borderRadius: BorderRadius.circular(5),
-                        border: Border.all(color: const Color(0xFFE53935)),
+                        border: Border.all(
+                          color: p.isDark ? const Color(0xFFE53935) : const Color(0xFFC72E29),
+                        ),
                       ),
                       alignment: Alignment.center,
-                      child: const Icon(Icons.stop, size: 16, color: Color(0xFFF48771)),
+                      child: Icon(Icons.stop, size: 16,
+                          color: p.isDark ? const Color(0xFFF48771) : const Color(0xFFC72E29)),
                     ),
                   ),
                 ),
@@ -703,23 +725,30 @@ class _AiPanelState extends State<AiPanel> {
                         height: 30,
                         padding: const EdgeInsets.symmetric(horizontal: 10),
                         decoration: BoxDecoration(
-                          color: alphaColor(const Color(0xFFD7BA7E), 0.14),
+                          color: alphaColor(
+                            p.isDark ? const Color(0xFFD7BA7E) : const Color(0xFF9A6700),
+                            p.isDark ? 0.14 : 0.10,
+                          ),
                           borderRadius: BorderRadius.circular(5),
                           border: Border.all(
-                            color: alphaColor(const Color(0xFFD7BA7E), 0.65),
+                            color: alphaColor(
+                              p.isDark ? const Color(0xFFD7BA7E) : const Color(0xFF9A6700),
+                              p.isDark ? 0.65 : 0.55,
+                            ),
                           ),
                         ),
-                        child: const Row(
+                        child: Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            Icon(Icons.bolt, size: 15, color: Color(0xFFD7BA7E)),
-                            SizedBox(width: 4),
+                            Icon(Icons.bolt, size: 15,
+                                color: p.isDark ? const Color(0xFFD7BA7E) : const Color(0xFF9A6700)),
+                            const SizedBox(width: 4),
                             Text(
                               '插话发送',
                               style: TextStyle(
                                 fontSize: 12,
                                 fontWeight: FontWeight.w600,
-                                color: Color(0xFFD7BA7E),
+                                color: p.isDark ? const Color(0xFFD7BA7E) : const Color(0xFF9A6700),
                               ),
                             ),
                           ],
@@ -861,6 +890,165 @@ String _fmtTime(double ts) {
   return '${two(d.hour)}:${two(d.minute)}';
 }
 
+/// 本地命令执行结果的紧凑可展开卡片：避免长输出在对话区刷屏。
+class _CommandResultCard extends StatefulWidget {
+  final VSCodePalette palette;
+  final Color accent;
+  final String text;
+
+  const _CommandResultCard({
+    required this.palette,
+    required this.accent,
+    required this.text,
+  });
+
+  @override
+  State<_CommandResultCard> createState() => _CommandResultCardState();
+}
+
+class _CommandResultCardState extends State<_CommandResultCard> {
+  bool _expanded = false;
+  bool _copied = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = widget.palette;
+    final lines = widget.text.replaceAll('\r\n', '\n').split('\n');
+    var command = '';
+    var meta = '';
+    final body = StringBuffer();
+    for (final l in lines) {
+      if (l.startsWith('\$ ')) {
+        command = l.substring(2);
+      } else if (l.startsWith('退出码:')) {
+        meta = l;
+      } else if (l == kCommandResultTag ||
+          l.trim().isEmpty ||
+          l.startsWith('--- ')) {
+        continue;
+      } else {
+        body.writeln(l);
+      }
+    }
+    final fullBody = body.toString().trim();
+    final bodyLines = fullBody.isEmpty ? const <String>[] : fullBody.split('\n');
+    final preview = bodyLines.take(3).join('\n');
+    final ok = meta.contains('退出码: 0');
+    final okColor = p.isDark ? const Color(0xFF3FB950) : const Color(0xFF16825D);
+    final failColor = p.isDark ? const Color(0xFFF48771) : const Color(0xFFC72E29);
+    final statusColor = ok ? okColor : failColor;
+    final mono = TextStyle(
+      fontFamily: 'Consolas',
+      fontFamilyFallback: const ['JetBrains Mono', 'DejaVu Sans Mono', 'monospace'],
+      fontSize: 11.5,
+      height: 1.45,
+      color: p.editorFg,
+    );
+
+    return Container(
+      width: double.infinity,
+      margin: const EdgeInsets.only(bottom: 10, top: 2),
+      decoration: BoxDecoration(
+        color: p.isDark ? const Color(0xFF161B22) : const Color(0xFFF6F8FA),
+        borderRadius: BorderRadius.circular(5),
+        border: Border.all(color: alphaColor(statusColor, 0.35)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Container(
+            height: 27,
+            padding: const EdgeInsets.only(left: 8, right: 3),
+            decoration: BoxDecoration(
+              color: alphaColor(statusColor, p.isDark ? 0.10 : 0.07),
+              borderRadius: const BorderRadius.only(
+                topLeft: Radius.circular(4),
+                topRight: Radius.circular(4),
+              ),
+              border: Border(
+                bottom: BorderSide(color: alphaColor(statusColor, 0.22)),
+              ),
+            ),
+            child: Row(
+              children: [
+                Icon(Icons.terminal, size: 13, color: statusColor),
+                const SizedBox(width: 5),
+                Text('本地命令执行',
+                    style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w600,
+                        color: p.editorFg)),
+                const Spacer(),
+                _TinyAction(
+                  palette: p,
+                  icon: _copied ? Icons.check : Icons.copy_rounded,
+                  label: _copied ? '已复制' : '复制',
+                  onTap: () {
+                    Clipboard.setData(ClipboardData(text: widget.text));
+                    setState(() => _copied = true);
+                  },
+                ),
+                if (bodyLines.length > 3)
+                  _TinyAction(
+                    palette: p,
+                    icon: _expanded ? Icons.expand_less : Icons.expand_more,
+                    label: _expanded ? '收起' : '展开输出',
+                    onTap: () => setState(() => _expanded = !_expanded),
+                  ),
+              ],
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(9, 7, 9, 7),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('\$ $command',
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: mono),
+                if (meta.isNotEmpty) ...[
+                  const SizedBox(height: 3),
+                  Text(meta,
+                      style: TextStyle(
+                        fontSize: 10.5,
+                        color: alphaColor(p.editorFg, 0.55),
+                      )),
+                ],
+                if (fullBody.isNotEmpty) ...[
+                  const SizedBox(height: 6),
+                  Container(
+                    constraints: _expanded
+                        ? const BoxConstraints(maxHeight: 220)
+                        : null,
+                    child: SingleChildScrollView(
+                      child: SelectableText(
+                        _expanded ? fullBody : preview,
+                        style: mono,
+                      ),
+                    ),
+                  ),
+                  if (!_expanded && bodyLines.length > 3)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 3),
+                      child: Text(
+                        '… 共 ${bodyLines.length} 行，点击右上角「展开输出」查看',
+                        style: TextStyle(
+                          fontSize: 10,
+                          color: alphaColor(p.editorFg, 0.45),
+                        ),
+                      ),
+                    ),
+                ],
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 class _UserBubble extends StatelessWidget {
   final VSCodePalette palette;
   final Color accent;
@@ -979,7 +1167,11 @@ class _AssistantMessage extends StatelessWidget {
                 if (isError)
                   Text(
                     text,
-                    style: const TextStyle(color: Color(0xFFF48771), fontSize: 12.5, height: 1.45),
+                    style: TextStyle(
+                      color: p.isDark ? const Color(0xFFF48771) : const Color(0xFFC72E29),
+                      fontSize: 12.5,
+                      height: 1.45,
+                    ),
                   )
                 else
                   _AssistantContent(
@@ -1079,10 +1271,7 @@ class _AssistantContent extends StatelessWidget {
       if (b is String) {
         children.add(Padding(
           padding: const EdgeInsets.only(bottom: 5),
-          child: SelectableText(
-            b,
-            style: TextStyle(fontSize: 13, height: 1.55, color: p.editorFg),
-          ),
+          child: MarkdownView(text: b, palette: p),
         ));
       } else if (b is _CodeBlockData) {
         PreviewPipeline? parsed;
@@ -1218,7 +1407,7 @@ class _CodeBlockState extends State<_CodeBlock> {
         borderRadius: BorderRadius.circular(5),
         border: Border.all(
           color: _running
-              ? alphaColor(const Color(0xFF3794FF), 0.7)
+              ? alphaColor(p.link, 0.7)
               : alphaColor(p.sideBarFg, 0.14),
         ),
       ),
@@ -1348,7 +1537,7 @@ class _HistoryDialogState extends State<_HistoryDialog> {
           children: [
             Row(
               children: [
-                const Icon(Icons.history, size: 18, color: Color(0xFF3794FF)),
+                Icon(Icons.history, size: 18, color: p.link),
                 const SizedBox(width: 8),
                 Text(
                   '本地对话历史',
@@ -1363,7 +1552,7 @@ class _HistoryDialogState extends State<_HistoryDialog> {
                   icon: Icons.close,
                   iconSize: 18,
                   color: alphaColor(p.editorFg, 0.7),
-                  hoverBg: alphaColor(Colors.white, 0.08),
+                  hoverBg: panelHover(p),
                   onTap: () => Navigator.pop(context),
                 ),
               ],
@@ -1400,7 +1589,7 @@ class _HistoryDialogState extends State<_HistoryDialog> {
                       return Container(
                         margin: const EdgeInsets.only(bottom: 4),
                         decoration: BoxDecoration(
-                          color: active ? alphaColor(const Color(0xFF3794FF), 0.16) : Colors.transparent,
+                          color: active ? alphaColor(p.link, 0.16) : Colors.transparent,
                           borderRadius: BorderRadius.circular(5),
                         ),
                         child: Row(
@@ -1421,7 +1610,7 @@ class _HistoryDialogState extends State<_HistoryDialog> {
                                       Icon(
                                         Icons.chat_bubble_outline,
                                         size: 14,
-                                        color: active ? const Color(0xFF3794FF) : alphaColor(p.editorFg, 0.45),
+                                        color: active ? p.link : alphaColor(p.editorFg, 0.45),
                                       ),
                                       const SizedBox(width: 8),
                                       Expanded(
@@ -1459,7 +1648,7 @@ class _HistoryDialogState extends State<_HistoryDialog> {
                               tooltip: '删除对话',
                               iconSize: 15,
                               color: alphaColor(p.editorFg, 0.55),
-                              hoverBg: alphaColor(Colors.white, 0.08),
+                              hoverBg: panelHover(p),
                               onTap: () => ai.deleteConversation(c.id),
                             ),
                             const SizedBox(width: 4),
@@ -1477,3 +1666,6 @@ class _HistoryDialogState extends State<_HistoryDialog> {
     );
   }
 }
+
+Color panelHover(VSCodePalette p) =>
+    p.isDark ? alphaColor(Colors.white, 0.08) : alphaColor(Colors.black, 0.06);

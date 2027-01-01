@@ -91,12 +91,15 @@ class ChatMessage {
   String content;
   final double ts; // epoch milliseconds
   bool error;
+  /// 内部回灌消息：参与 AI 上下文，但不在聊天列表中刷屏。
+  bool internal;
 
   ChatMessage({
     required this.role,
     required this.content,
     double? ts,
     this.error = false,
+    this.internal = false,
   }) : ts = ts ?? DateTime.now().millisecondsSinceEpoch.toDouble();
 
   Map<String, dynamic> toJson() => {
@@ -104,6 +107,7 @@ class ChatMessage {
         'content': content,
         'ts': ts,
         if (error) 'error': true,
+        if (internal) 'internal': true,
       };
 
   factory ChatMessage.fromJson(Map<String, dynamic> j) => ChatMessage(
@@ -113,6 +117,7 @@ class ChatMessage {
             ? (j['ts'] as num).toDouble()
             : DateTime.now().millisecondsSinceEpoch.toDouble(),
         error: j['error'] == true,
+        internal: j['internal'] == true,
       );
 }
 
@@ -126,7 +131,7 @@ class PreviewPipeline {
   double zoom;
   double scale;
   String color; // 颜色叠加，空为原色
-  String background; // 背景色
+  String background; // 背景色，空为跟随主题
   bool wireframe;
 
   PreviewPipeline({
@@ -138,7 +143,7 @@ class PreviewPipeline {
     this.zoom = 1,
     this.scale = 1,
     this.color = '',
-    this.background = '#0B1220',
+    this.background = '',
     this.wireframe = false,
   });
 

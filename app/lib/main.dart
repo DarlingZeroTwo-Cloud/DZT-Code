@@ -56,13 +56,13 @@ void main() async {
   WidgetsFlutterBinding.ensureInitialized();
   ErrorWidget.builder = (details) {
     return Material(
-      color: const Color(0xFF1E1E1E),
+      color: const Color(0xFFF5F5F5),
       child: Center(
         child: Padding(
           padding: const EdgeInsets.all(24),
           child: Text(
             '界面构建出错：\n${details.exception}',
-            style: const TextStyle(color: Color(0xFFF48771), fontSize: 13),
+            style: const TextStyle(color: Color(0xFFC72E29), fontSize: 13),
             textAlign: TextAlign.center,
           ),
         ),

@@ -29,6 +29,24 @@ const String kToolFull = 'full';
 const String kToolAsk = 'ask';
 const String kToolNone = 'none';
 
+/// 本地命令执行结果消息的固定前缀（UI 据此渲染折叠卡片）。
+const String kCommandResultTag = '[本地命令执行结果]';
+const String kInternalContinueText = '请根据以上命令执行结果继续任务。';
+
+/// 清理 AI 回复与命令输出中的控制字符与异常替换符，避免界面出现乱码块。
+String sanitizeDisplayText(String s) {
+  final buf = StringBuffer();
+  for (final r in s.runes) {
+    if (r == 0xFFFD) continue;
+    if (r < 0x20 && r != 0x0A && r != 0x0D && r != 0x09) continue;
+    if (r == 0x200B || r == 0x200C || r == 0x200D || r == 0xFEFF) continue;
+    buf.writeCharCode(r);
+  }
+  return buf.toString()
+      .replaceAll('\r\n', '\n')
+      .replaceAll(RegExp(r'\n{4,}'), '\n\n\n');
+}
+
 /// 命令块语言 → 可执行标记。
 bool isRunnableLanguage(String lang) {
   final l = lang.trim().toLowerCase();
@@ -204,6 +222,12 @@ class AiController extends ChangeNotifier {
     if (savedConv.isNotEmpty) {
       conversationId = savedConv;
       messages = await store.loadMessages(savedConv);
+      // 兼容旧版本写入的内部回灌消息：仍参与上下文，但不再在界面刷屏
+      for (final m in messages) {
+        if (m.role == 'user' && m.content.trim() == kInternalContinueText) {
+          m.internal = true;
+        }
+      }
     } else {
       conversationId = _newConversationId();
     }
@@ -441,7 +465,7 @@ class AiController extends ChangeNotifier {
     }
   }
 
-  Future<void> _runTurn(String userText) async {
+  Future<void> _runTurn(String userText, {bool internal = false}) async {
     // 已有轮次在跑（自动回灌与用户发送并发）：排队等待处理
     if (_streaming) {
       _queue.insert(0, userText);
@@ -463,7 +487,7 @@ class AiController extends ChangeNotifier {
     notifyListeners();
 
     // 1. 用户消息立即写入本地上下文
-    final userMsg = ChatMessage(role: 'user', content: userText);
+    final userMsg = ChatMessage(role: 'user', content: userText, internal: internal);
     await store.appendMessage(conversationId, userMsg);
     await _saveConfig();
     messages.add(userMsg);
@@ -490,10 +514,10 @@ class AiController extends ChangeNotifier {
         temperature: temperature,
       )) {
         buffer.write(delta);
-        streamText = buffer.toString();
+        streamText = sanitizeDisplayText(buffer.toString());
         notifyListeners();
       }
-      final content = buffer.toString();
+      final content = sanitizeDisplayText(buffer.toString());
       _lastAssistantContent = content;
       if (content.isNotEmpty) {
         final am = ChatMessage(role: 'assistant', content: content);
@@ -504,7 +528,7 @@ class AiController extends ChangeNotifier {
       }
     } catch (e) {
       // 保留已经生成的部分，不丢失
-      final partial = buffer.toString();
+      final partial = sanitizeDisplayText(buffer.toString());
       if (partial.isNotEmpty) {
         final am = ChatMessage(role: 'assistant', content: partial);
         await store.appendMessage(conversationId, am);
@@ -514,31 +538,36 @@ class AiController extends ChangeNotifier {
         lastError = e.toString();
       }
     } finally {
+      final wasStopped = _stopRequested;
       _streaming = false;
       streamText = '';
       _stopRequested = false;
       notifyListeners();
       await refreshConversations();
+      // 用户在生成中点击停止 / 插话时，不再自动执行本轮回复里的命令
+      if (wasStopped) {
+        _autoRunDepth = 0;
+        return;
+      }
     }
 
     // 完全访问：自动执行本轮回复中的命令块，并把执行结果回灌给 AI 继续
     if (toolPermission == kToolFull &&
-        !_stopRequested &&
         _autoRunDepth < 6 &&
         lastError == null) {
       final cmds = extractRunnableCommands(_lastAssistantContent ?? '');
       if (cmds.isNotEmpty) {
         _autoRunDepth++;
-        for (final cmd in cmds) {
+        for (final cmd in cmds.take(3)) {
           final result = await runLocalCommand(cmd);
           await store.appendMessage(conversationId, result);
           messages.add(result);
           notifyListeners();
         }
-        // 结果已在上下文中，作为新一轮输入让 AI 继续；
+        // 结果已在上下文中，作为内部消息让 AI 继续（不在界面刷屏）；
         // 深度计数在递归返回后才递减，确保连续自动执行不超过 6 轮
         try {
-          await _runTurn('请根据以上命令执行结果继续任务。');
+          await _runTurn(kInternalContinueText, internal: true);
         } finally {
           _autoRunDepth = (_autoRunDepth - 1).clamp(0, 8);
         }
@@ -559,23 +588,31 @@ class AiController extends ChangeNotifier {
   }
 
   /// 执行一条本地命令（shell），返回写回上下文的结果消息。
-  Future<ChatMessage> runLocalCommand(String cmd) async {    final sw = Stopwatch()..start();
+  Future<ChatMessage> runLocalCommand(String cmd) async {
+    final sw = Stopwatch()..start();
     String stdout_ = '';
     String stderr_ = '';
     int code = -1;
     bool timedOut = false;
+    // Windows cmd 默认使用系统代码页（中文常为 GBK），先切 UTF-8 避免中文乱码；
+    // Linux 固定 UTF-8 locale，避免非 UTF-8 环境导致输出解码异常。
+    final effectiveCmd = Platform.isWindows
+        ? (cmd.toLowerCase().contains('chcp ')
+            ? cmd
+            : 'chcp 65001 >nul && $cmd')
+        : 'export LC_ALL=C.UTF-8 2>/dev/null; $cmd';
     try {
       final proc = Platform.isWindows
-          ? await Process.start('cmd', ['/c', cmd], runInShell: false)
-          : await Process.start('/bin/sh', ['-c', cmd]);
+          ? await Process.start('cmd', ['/c', effectiveCmd], runInShell: false)
+          : await Process.start('/bin/sh', ['-c', effectiveCmd]);
       final killer = Timer(const Duration(seconds: 120), () {
         timedOut = true;
         proc.kill(ProcessSignal.sigkill);
       });
-      final so = await utf8.decoder
+      final so = await const Utf8Decoder(allowMalformed: true)
           .bind(proc.stdout)
           .fold<String>('', (a, b) => a + b);
-      final se = await utf8.decoder
+      final se = await const Utf8Decoder(allowMalformed: true)
           .bind(proc.stderr)
           .fold<String>('', (a, b) => a + b);
       code = await proc.exitCode;
@@ -587,17 +624,17 @@ class AiController extends ChangeNotifier {
     }
     sw.stop();
     String trimOut(String s, int max) {
-      s = s.replaceAll('\r\n', '\n').trim();
+      s = sanitizeDisplayText(s).trim();
       if (s.length > max) {
         return s.substring(0, max) + '\n…（输出过长，已截断）';
       }
       return s;
     }
 
-    final out = trimOut(stdout_, 6000);
-    final err = trimOut(stderr_, 3000);
+    final out = trimOut(stdout_, 1800);
+    final err = trimOut(stderr_, 900);
     final buf = StringBuffer()
-      ..writeln('[本地命令执行结果]')
+      ..writeln(kCommandResultTag)
       ..writeln()
       ..writeln('\$ $cmd')
       ..writeln()

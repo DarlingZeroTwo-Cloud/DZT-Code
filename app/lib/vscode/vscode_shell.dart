@@ -16,6 +16,7 @@ import 'vscode_sidebar.dart';
 import 'vscode_theme.dart';
 import 'vscode_titlebar.dart';
 import 'vscode_widgets.dart';
+import '../window_channel.dart';
 
 /// VS Code 风格工作台主界面。
 /// 目前只负责界面层，AI 对话与真实文件系统将在后续版本接入。
@@ -694,7 +695,13 @@ class _VSCodeShellState extends State<VSCodeShell> {
         _closeActive();
         break;
       case 'app.exit':
-        _showNotification('退出应用：当前为界面演示版本，不会关闭窗口');
+        WindowChannel.close();
+        break;
+      case 'window.minimize':
+        WindowChannel.minimize();
+        break;
+      case 'window.maximize':
+        WindowChannel.toggleMaximize();
         break;
       case 'theme.toggle':
         _toggleTheme();

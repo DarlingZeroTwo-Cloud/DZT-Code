@@ -183,11 +183,23 @@ class _PreviewPaneState extends State<PreviewPane> {
     return Color(v);
   }
 
+  Color _overlayBg(VSCodePalette p) =>
+      p.isDark ? const Color(0x99101720) : const Color(0xEBFFFFFF);
+  Color _overlayFg(VSCodePalette p) =>
+      p.isDark ? const Color(0xFFE6EDF3) : const Color(0xFF1F2328);
+  Color _overlayMuted(VSCodePalette p) =>
+      p.isDark ? const Color(0xFF8FA3B8) : alphaColor(const Color(0xFF1F2328), 0.62);
+  Color _hoverBg(VSCodePalette p) =>
+      p.isDark ? alphaColor(Colors.white, 0.08) : alphaColor(Colors.black, 0.06);
+
   @override
   Widget build(BuildContext context) {
     final p = VSCodePalette.of(context);
     final pipe = ai.pipeline;
-    final bg = _parseColor(pipe.background, const Color(0xFF0B1220));
+    final bg = pipe.background.trim().isEmpty ||
+            (!p.isDark && pipe.background.trim().toLowerCase() == '#0b1220')
+        ? p.editorBg
+        : _parseColor(pipe.background, p.editorBg);
     return Container(
       decoration: BoxDecoration(
         color: p.editorBg,
@@ -226,9 +238,9 @@ class _PreviewPaneState extends State<PreviewPane> {
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 16),
         decoration: BoxDecoration(
-          color: const Color(0x99101720),
+          color: _overlayBg(p),
           borderRadius: BorderRadius.circular(8),
-          border: Border.all(color: alphaColor(p.titleBarFg, 0.15)),
+          border: Border.all(color: alphaColor(p.titleBarFg, 0.16)),
         ),
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -301,8 +313,8 @@ class _PreviewPaneState extends State<PreviewPane> {
             icon: Icons.auto_awesome,
             tooltip: '让 AI 编写 / 修改管线',
             iconSize: 15,
-            color: const Color(0xFF3794FF),
-            hoverBg: alphaColor(Colors.white, 0.08),
+            color: p.link,
+            hoverBg: _hoverBg(p),
             onTap: widget.onAskAi,
           ),
           if (_mode == '3d') ...[
@@ -311,9 +323,9 @@ class _PreviewPaneState extends State<PreviewPane> {
               tooltip: pipe.autoRotate ? '自动旋转：开' : '自动旋转：关',
               iconSize: 15,
               color: pipe.autoRotate
-                  ? const Color(0xFF3794FF)
+                  ? p.link
                   : alphaColor(p.titleBarFg, 0.5),
-              hoverBg: alphaColor(Colors.white, 0.08),
+              hoverBg: _hoverBg(p),
               onTap: () {
                 final np = ai.pipeline.copy()..autoRotate = !ai.pipeline.autoRotate;
                 ai.applyPipeline(np);
@@ -324,7 +336,7 @@ class _PreviewPaneState extends State<PreviewPane> {
               tooltip: '重置视角',
               iconSize: 16,
               color: alphaColor(p.titleBarFg, 0.7),
-              hoverBg: alphaColor(Colors.white, 0.08),
+              hoverBg: _hoverBg(p),
               onTap: () {
                 setState(() {
                   _yaw = ai.pipeline.yaw;
@@ -338,18 +350,18 @@ class _PreviewPaneState extends State<PreviewPane> {
               tooltip: '打开 .vrm / .glb / .gltf 模型',
               iconSize: 15,
               color: alphaColor(p.titleBarFg, 0.7),
-              hoverBg: alphaColor(Colors.white, 0.08),
+              hoverBg: _hoverBg(p),
               onTap: _pickModel,
             ),
             PopupMenuButton<String>(
               tooltip: '切换模型（内置 / 空白）',
               position: PopupMenuPosition.under,
               padding: EdgeInsets.zero,
-              color: const Color(0xFF252526),
+              color: p.menuBg,
               surfaceTintColor: Colors.transparent,
               shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(4),
-                side: BorderSide(color: alphaColor(p.titleBarFg, 0.2)),
+                side: BorderSide(color: p.menuBorder),
               ),
               onSelected: (value) {
                 if (value == '__open') {
@@ -373,28 +385,28 @@ class _PreviewPaneState extends State<PreviewPane> {
                       children: [
                         Icon(e.$3, size: 14, color: alphaColor(p.titleBarFg, 0.7)),
                         const SizedBox(width: 7),
-                        Text(e.$1, style: const TextStyle(fontSize: 12, color: Color(0xFFCCCCCC))),
+                        Text(e.$1, style: TextStyle(fontSize: 12, color: p.menuFg)),
                         const Spacer(),
                         if (pipe.model == e.$2)
-                          Icon(Icons.check, size: 13, color: const Color(0xFF3794FF)),
+                          Icon(Icons.check, size: 13, color: p.link),
                       ],
                     ),
                   ),
-                const PopupMenuItem<String>(
+                PopupMenuItem<String>(
                   enabled: false,
                   height: 8,
                   padding: EdgeInsets.zero,
-                  child: Divider(height: 1, color: Color(0x33CCCCCC)),
+                  child: Divider(height: 1, color: alphaColor(p.menuFg, 0.15)),
                 ),
-                const PopupMenuItem<String>(
+                PopupMenuItem<String>(
                   value: '__open',
                   height: 32,
                   child: Row(
                     children: [
-                      Icon(Icons.folder_open, size: 14, color: Color(0xFFB0B7C3)),
-                      SizedBox(width: 7),
+                      Icon(Icons.folder_open, size: 14, color: alphaColor(p.menuFg, 0.65)),
+                      const SizedBox(width: 7),
                       Text('打开本地模型 (.vrm/.glb/.gltf)…',
-                          style: TextStyle(fontSize: 12, color: Color(0xFFCCCCCC))),
+                          style: TextStyle(fontSize: 12, color: p.menuFg)),
                     ],
                   ),
                 ),
@@ -452,6 +464,9 @@ class _PreviewPaneState extends State<PreviewPane> {
                           zoom: _zoom * pipe.scale,
                           tint: tint,
                           wireframe: pipe.wireframe,
+                          wireframeColor: p.isDark
+                              ? const Color(0x99C8D6E5)
+                              : const Color(0xAA1F4E79),
                         ),
                   child: const SizedBox.expand(),
                 ),
@@ -460,17 +475,17 @@ class _PreviewPaneState extends State<PreviewPane> {
           ),
           if (_model == null && !_loading && _loadError == null) _buildEmptyHint(p),
           if (_loading)
-            const Center(
+            Center(
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   SizedBox(
                     width: 22,
                     height: 22,
-                    child: CircularProgressIndicator(strokeWidth: 2),
+                    child: CircularProgressIndicator(strokeWidth: 2, color: p.link),
                   ),
-                  SizedBox(height: 10),
-                  Text('正在解析模型…', style: TextStyle(fontSize: 12, color: Color(0xFFB8C4D6))),
+                  const SizedBox(height: 10),
+                  Text('正在解析模型…', style: TextStyle(fontSize: 12, color: _overlayMuted(p))),
                 ],
               ),
             ),
@@ -480,19 +495,26 @@ class _PreviewPaneState extends State<PreviewPane> {
                 margin: const EdgeInsets.all(18),
                 padding: const EdgeInsets.all(14),
                 decoration: BoxDecoration(
-                  color: const Color(0xE61A1F2B),
+                  color: p.isDark ? const Color(0xE61A1F2B) : const Color(0xFFFFF0EF),
                   borderRadius: BorderRadius.circular(8),
-                  border: Border.all(color: const Color(0xFF7A2E2E)),
+                  border: Border.all(
+                      color: p.isDark ? const Color(0xFF7A2E2E) : const Color(0xFFF0B7B0)),
                 ),
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    const Icon(Icons.warning_amber_rounded, color: Color(0xFFF48771), size: 26),
+                    Icon(Icons.warning_amber_rounded,
+                        color: p.isDark ? const Color(0xFFF48771) : const Color(0xFFC72E29),
+                        size: 26),
                     const SizedBox(height: 8),
                     Text(
                       _loadError!,
                       textAlign: TextAlign.center,
-                      style: const TextStyle(fontSize: 12, height: 1.5, color: Color(0xFFF2B8B5)),
+                      style: TextStyle(
+                        fontSize: 12,
+                        height: 1.5,
+                        color: p.isDark ? const Color(0xFFF2B8B5) : const Color(0xFF8E1F1A),
+                      ),
                     ),
                     const SizedBox(height: 10),
                     Row(
@@ -522,24 +544,27 @@ class _PreviewPaneState extends State<PreviewPane> {
               child: Container(
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
                 decoration: BoxDecoration(
-                  color: const Color(0x99101720),
+                  color: _overlayBg(p),
                   borderRadius: BorderRadius.circular(4),
+                  border: Border.all(
+                    color: alphaColor(p.editorFg, p.isDark ? 0.08 : 0.14),
+                  ),
                 ),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
                       _model!.name,
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontSize: 11.5,
                         fontWeight: FontWeight.w600,
-                        color: Color(0xFFE6EDF3),
+                        color: _overlayFg(p),
                       ),
                     ),
                     const SizedBox(height: 1),
                     Text(
                       '${_model!.triangleCount} 三角面 · ${_model!.vertexCount} 顶点',
-                      style: const TextStyle(fontSize: 10, color: Color(0xFF8FA3B8)),
+                      style: TextStyle(fontSize: 10, color: _overlayMuted(p)),
                     ),
                   ],
                 ),
@@ -551,12 +576,15 @@ class _PreviewPaneState extends State<PreviewPane> {
               child: Container(
                 padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 4),
                 decoration: BoxDecoration(
-                  color: const Color(0x99101720),
+                  color: _overlayBg(p),
                   borderRadius: BorderRadius.circular(4),
+                  border: Border.all(
+                    color: alphaColor(p.editorFg, p.isDark ? 0.08 : 0.14),
+                  ),
                 ),
                 child: Text(
                   'Y ${_yaw.round()}°  X ${_pitch.round()}°  ${(_zoom * 100).round()}%',
-                  style: const TextStyle(fontSize: 10, color: Color(0xFFA8BACD)),
+                  style: TextStyle(fontSize: 10, color: _overlayMuted(p)),
                 ),
               ),
             ),
@@ -566,12 +594,15 @@ class _PreviewPaneState extends State<PreviewPane> {
               child: Container(
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                 decoration: BoxDecoration(
-                  color: const Color(0x99101720),
+                  color: _overlayBg(p),
                   borderRadius: BorderRadius.circular(4),
+                  border: Border.all(
+                    color: alphaColor(p.editorFg, p.isDark ? 0.08 : 0.14),
+                  ),
                 ),
-                child: const Text(
+                child: Text(
                   '拖拽旋转 · 滚轮缩放 · 双击重置',
-                  style: TextStyle(fontSize: 10, color: Color(0xFF8FA3B8)),
+                  style: TextStyle(fontSize: 10, color: _overlayMuted(p)),
                 ),
               ),
             ),
@@ -580,17 +611,22 @@ class _PreviewPaneState extends State<PreviewPane> {
               bottom: 9,
               child: Container(
                 decoration: BoxDecoration(
-                  color: const Color(0xAA101720),
+                  color: _overlayBg(p),
                   borderRadius: BorderRadius.circular(4),
+                  border: Border.all(
+                    color: alphaColor(p.editorFg, p.isDark ? 0.08 : 0.14),
+                  ),
                 ),
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     _ViewportBtn(
+                      palette: p,
                       icon: Icons.remove,
                       onTap: () => setState(() => _zoom = (_zoom * 0.88).clamp(0.25, 5.0)),
                     ),
                     _ViewportBtn(
+                      palette: p,
                       icon: Icons.add,
                       onTap: () => setState(() => _zoom = (_zoom * 1.14).clamp(0.25, 5.0)),
                     ),
@@ -599,10 +635,6 @@ class _PreviewPaneState extends State<PreviewPane> {
               ),
             ),
           ],
-          if (_model == null && !_loading && _loadError == null)
-            const Center(
-              child: Text('暂无模型', style: TextStyle(color: Color(0xFF8FA3B8), fontSize: 12)),
-            ),
         ],
       ),
     );
@@ -637,7 +669,7 @@ class _PreviewPaneState extends State<PreviewPane> {
                   fontFamilyFallback: const ['JetBrains Mono', 'DejaVu Sans Mono', 'monospace'],
                   fontSize: 12,
                   height: 1.5,
-                  color: p.isDark ? const Color(0xFFD4D4D4) : const Color(0xFF1F2328),
+                  color: p.editorFg,
                 ),
                 decoration: const InputDecoration(
                   border: InputBorder.none,
@@ -668,7 +700,9 @@ class _PreviewPaneState extends State<PreviewPane> {
                     _pipelineMsg,
                     style: TextStyle(
                       fontSize: 11,
-                      color: _pipelineMsgError ? const Color(0xFFF48771) : const Color(0xFF3FB950),
+                      color: _pipelineMsgError
+                          ? (p.isDark ? const Color(0xFFF48771) : const Color(0xFFC72E29))
+                          : (p.isDark ? const Color(0xFF3FB950) : const Color(0xFF16825D)),
                     ),
                   ),
                 ),
@@ -775,9 +809,14 @@ class _MiniBtnState extends State<_MiniBtn> {
 }
 
 class _ViewportBtn extends StatelessWidget {
+  final VSCodePalette palette;
   final IconData icon;
   final VoidCallback onTap;
-  const _ViewportBtn({required this.icon, required this.onTap});
+  const _ViewportBtn({
+    required this.palette,
+    required this.icon,
+    required this.onTap,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -789,7 +828,7 @@ class _ViewportBtn extends StatelessWidget {
         child: SizedBox(
           width: 24,
           height: 24,
-          child: Icon(icon, size: 15, color: const Color(0xFFC5D3E2)),
+          child: Icon(icon, size: 15, color: palette.titleBarFg),
         ),
       ),
     );

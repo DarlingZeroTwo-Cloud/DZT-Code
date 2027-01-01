@@ -134,8 +134,13 @@ bool Win32Window::Create(const std::wstring& title,
   UINT dpi = FlutterDesktopGetDpiForMonitor(monitor);
   double scale_factor = dpi / 96.0;
 
+  // 隐藏系统标题栏 / 系统最小化最大化关闭按钮：应用内自绘 VS Code 风格标题栏
+  // 通过 dzt_code/window 通道控制窗口，避免出现两套窗口按钮。
+  DWORD style = WS_POPUP | WS_VISIBLE | WS_THICKFRAME |
+                WS_MAXIMIZEBOX | WS_MINIMIZEBOX | WS_CLIPCHILDREN |
+                WS_CLIPSIBLINGS;
   HWND window = CreateWindow(
-      window_class, title.c_str(), WS_OVERLAPPEDWINDOW,
+      window_class, title.c_str(), style,
       Scale(origin.x, scale_factor), Scale(origin.y, scale_factor),
       Scale(size.width, scale_factor), Scale(size.height, scale_factor),
       nullptr, nullptr, GetModuleHandle(nullptr), this);
@@ -179,6 +184,13 @@ Win32Window::MessageHandler(HWND hwnd,
                             WPARAM const wparam,
                             LPARAM const lparam) noexcept {
   switch (message) {
+    case WM_NCCALCSIZE:
+      // 去掉非客户区标题栏，保留 WS_THICKFRAME 的边框缩放能力
+      if (wparam == TRUE) {
+        return 0;
+      }
+      break;
+
     case WM_DESTROY:
       window_handle_ = nullptr;
       Destroy();
