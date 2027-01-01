@@ -8,6 +8,8 @@ class AiProviderConfig {
   String apiKey;
   String model;
   List<String> models;
+  /// 用户勾选的常用模型（可多选，AI 面板可随时切换）。
+  List<String> selectedModels;
 
   AiProviderConfig({
     required this.id,
@@ -16,7 +18,9 @@ class AiProviderConfig {
     this.apiKey = '',
     this.model = '',
     List<String>? models,
-  }) : models = models ?? [];
+    List<String>? selectedModels,
+  })  : models = models ?? [],
+        selectedModels = selectedModels ?? [];
 
   Map<String, dynamic> toJson() => {
         'id': id,
@@ -25,19 +29,35 @@ class AiProviderConfig {
         'apiKey': apiKey,
         'model': model,
         'models': models,
+        'selectedModels': selectedModels,
       };
 
   factory AiProviderConfig.fromJson(Map<String, dynamic> j) {
+    List<String> strList(dynamic v) => (v is List) ? v.map((e) => e.toString()).toList() : <String>[];
     return AiProviderConfig(
       id: (j['id'] ?? '').toString(),
       name: (j['name'] ?? '自定义').toString(),
       baseUrl: (j['baseUrl'] ?? '').toString(),
       apiKey: (j['apiKey'] ?? '').toString(),
       model: (j['model'] ?? '').toString(),
-      models: ((j['models'] is List) ? j['models'] as List : const [])
-          .map((e) => e.toString())
-          .toList(),
+      models: strList(j['models']),
+      selectedModels: strList(j['selectedModels']),
     );
+  }
+
+  /// 可在面板中直接切换的模型集合（勾选的 + 默认模型），去重保序。
+  List<String> get switchableModels {
+    final out = <String>[];
+    void add(String m) {
+      final t = m.trim();
+      if (t.isNotEmpty && !out.contains(t)) out.add(t);
+    }
+
+    for (final m in selectedModels) {
+      add(m);
+    }
+    add(model);
+    return out;
   }
 
   AiProviderConfig copy() => AiProviderConfig.fromJson(toJson());
@@ -96,9 +116,9 @@ class ChatMessage {
       );
 }
 
-/// 3D 预览管线（AI 可读写）。
+/// 3D 预览管线（AI 可读写）。model 为空表示空白视口。
 class PreviewPipeline {
-  String model; // builtin:robot / builtin:cube / builtin:sphere / 文件路径
+  String model; // ''（空白）/ builtin:robot / builtin:cube / builtin:sphere / 文件路径
   bool autoRotate;
   double speed; // 度/秒
   double yaw;
@@ -110,7 +130,7 @@ class PreviewPipeline {
   bool wireframe;
 
   PreviewPipeline({
-    this.model = 'builtin:robot',
+    this.model = '',
     this.autoRotate = true,
     this.speed = 24,
     this.yaw = -24,

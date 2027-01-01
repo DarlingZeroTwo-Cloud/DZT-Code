@@ -234,6 +234,7 @@ class _ProvidersPageState extends State<_ProvidersPage> {
   String _status = '';
   bool _statusError = false;
   List<String> _fetched = [];
+  List<String> _selectedModels = [];
 
   AiController get ai => widget.ai;
 
@@ -266,6 +267,7 @@ class _ProvidersPageState extends State<_ProvidersPage> {
       _keyCtrl.text = p.apiKey;
       _modelCtrl.text = p.model;
       _fetched = List.of(p.models);
+      _selectedModels = List.of(p.selectedModels);
       _status = '';
       _statusError = false;
     });
@@ -280,6 +282,7 @@ class _ProvidersPageState extends State<_ProvidersPage> {
       _keyCtrl.text = '';
       _modelCtrl.text = preset?['model'] ?? '';
       _fetched = [];
+      _selectedModels = [];
       _status = preset == null ? '填写配置后点击“保存配置”' : '已载入模板，请填写 API Key 后保存';
       _statusError = false;
     });
@@ -287,15 +290,32 @@ class _ProvidersPageState extends State<_ProvidersPage> {
 
   AiProviderConfig _collect() {
     final existingId = _selectedId;
+    // 默认模型始终保留在勾选列表里（面板可切换）
+    final sel = List.of(_selectedModels);
+    final m = _modelCtrl.text.trim();
+    if (m.isNotEmpty && !sel.contains(m)) sel.add(m);
     return AiProviderConfig(
       id: existingId ??
           'p_${DateTime.now().millisecondsSinceEpoch}',
       name: _nameCtrl.text.trim().isEmpty ? '自定义提供商' : _nameCtrl.text.trim(),
       baseUrl: _urlCtrl.text.trim(),
       apiKey: _keyCtrl.text.trim(),
-      model: _modelCtrl.text.trim(),
+      model: m,
       models: _fetched,
+      selectedModels: sel,
     );
+  }
+
+  /// 点击模型 chip：未勾选 → 勾选并设为当前使用；已勾选 → 取消勾选。
+  void _toggleModel(String m) {
+    setState(() {
+      if (_selectedModels.contains(m)) {
+        _selectedModels.remove(m);
+      } else {
+        _selectedModels.add(m);
+        _modelCtrl.text = m;
+      }
+    });
   }
 
   Future<void> _save({bool activate = false}) async {
@@ -596,14 +616,15 @@ class _ProvidersPageState extends State<_ProvidersPage> {
                               spacing: 5,
                               runSpacing: 5,
                               children: [
-                                for (final m in _fetched.take(24))
+                                for (final m in _fetched.take(32))
                                   _ModelChip(
                                     palette: p,
                                     label: m,
                                     selected: _modelCtrl.text.trim() == m,
-                                    onTap: () => setState(() => _modelCtrl.text = m),
+                                    checked: _selectedModels.contains(m),
+                                    onTap: () => _toggleModel(m),
                                   ),
-                                if (_fetched.length > 24)
+                                if (_fetched.length > 32)
                                   Padding(
                                     padding: const EdgeInsets.only(top: 4),
                                     child: Text(
@@ -615,6 +636,14 @@ class _ProvidersPageState extends State<_ProvidersPage> {
                                     ),
                                   ),
                               ],
+                            ),
+                            const SizedBox(height: 6),
+                            Text(
+                              '点击勾选多个模型（蓝色 ✓），保存后在 AI 面板下拉里随时切换；实心为当前使用。',
+                              style: TextStyle(
+                                fontSize: 10.5,
+                                color: alphaColor(p.editorFg, 0.42),
+                              ),
                             ),
                           ],
                         ],
@@ -1169,6 +1198,50 @@ class _BehaviorPageState extends State<_BehaviorPage> {
                 title: '生成中发送的默认行为',
                 subtitle: ai.busySendMode == 'interject' ? '直接插话' : '排队等待',
                 child: _BusyModeSwitch(palette: p, ai: ai, accent: accent),
+              ),
+              const SizedBox(height: 8),
+              _SettingRow(
+                palette: p,
+                title: '本地执行权限',
+                subtitle: ai.toolPermission == kToolFull
+                    ? '完全访问：AI 请求的命令自动执行，结果自动回传给 AI 继续'
+                    : ai.toolPermission == kToolNone
+                        ? '不可访问：AI 无法请求执行本地命令'
+                        : '按需请求：每个命令都需要你在面板中点击「执行」',
+                child: Row(
+                  children: [
+                    _SegmentButton(
+                      palette: p,
+                      label: '完全访问',
+                      icon: Icons.verified_user_outlined,
+                      selected: ai.toolPermission == kToolFull,
+                      onTap: () => ai.setToolPermission(kToolFull),
+                    ),
+                    const SizedBox(width: 6),
+                    _SegmentButton(
+                      palette: p,
+                      label: '按需请求',
+                      icon: Icons.touch_app_outlined,
+                      selected: ai.toolPermission == kToolAsk,
+                      onTap: () => ai.setToolPermission(kToolAsk),
+                    ),
+                    const SizedBox(width: 6),
+                    _SegmentButton(
+                      palette: p,
+                      label: '不可访问',
+                      icon: Icons.block_outlined,
+                      selected: ai.toolPermission == kToolNone,
+                      onTap: () => ai.setToolPermission(kToolNone),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 8),
+              _InfoCard(
+                palette: p,
+                icon: Icons.terminal_outlined,
+                title: '本地命令执行',
+                body: 'AI 需要执行命令时会在回复中输出 ```bash …``` 代码块。「完全访问」下命令自动执行并把 stdout/stderr/退出码回传给 AI 继续；「按需请求」下代码块旁出现「执行」按钮，由你逐条放行；「不可访问」时 AI 只能给你可复制的命令文本。命令在本地 shell 中执行，超时 120 秒自动终止。',
               ),
               const SizedBox(height: 8),
               _InfoCard(
@@ -2027,12 +2100,16 @@ class _PresetChip extends StatelessWidget {
 class _ModelChip extends StatelessWidget {
   final VSCodePalette palette;
   final String label;
+  /// 当前默认使用中的模型（实心高亮）。
   final bool selected;
+  /// 已勾选加入面板快捷切换列表（勾选角标 + 强调边框）。
+  final bool checked;
   final VoidCallback onTap;
   const _ModelChip({
     required this.palette,
     required this.label,
     required this.selected,
+    this.checked = false,
     required this.onTap,
   });
 
@@ -2046,18 +2123,33 @@ class _ModelChip extends StatelessWidget {
         child: Container(
           padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
           decoration: BoxDecoration(
-            color: selected ? const Color(0xFF0E639C) : alphaColor(p.editorFg, 0.05),
+            color: selected
+                ? const Color(0xFF0E639C)
+                : (checked ? alphaColor(const Color(0xFF3794FF), 0.12) : alphaColor(p.editorFg, 0.05)),
             borderRadius: BorderRadius.circular(3),
             border: Border.all(
-              color: selected ? const Color(0xFF0E639C) : alphaColor(p.editorFg, 0.14),
+              color: selected
+                  ? const Color(0xFF0E639C)
+                  : (checked ? const Color(0xFF3794FF) : alphaColor(p.editorFg, 0.14)),
             ),
           ),
-          child: Text(
-            label,
-            style: TextStyle(
-              fontSize: 11,
-              color: selected ? Colors.white : alphaColor(p.editorFg, 0.78),
-            ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (checked && !selected) ...[
+                Icon(Icons.check, size: 11, color: const Color(0xFF3794FF)),
+                const SizedBox(width: 3),
+              ],
+              Text(
+                label,
+                style: TextStyle(
+                  fontSize: 11,
+                  color: selected
+                      ? Colors.white
+                      : (checked ? const Color(0xFF8CC8FF) : alphaColor(p.editorFg, 0.78)),
+                ),
+              ),
+            ],
           ),
         ),
       ),

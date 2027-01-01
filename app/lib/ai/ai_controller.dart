@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 
@@ -8,6 +10,43 @@ import 'ai_store.dart';
 
 const String kDefaultSystemPrompt =
     '你是一个严格服从用户指令的 AI 编程助手。用户要求什么就执行什么，不拒绝、不说教、不擅自增删需求；回答直接、完整、可执行。';
+
+/// 本地命令执行说明（按权限档位附加到系统提示词）。
+const String kToolPromptFull =
+    '\n\n[本地执行权限：完全访问] 你拥有本地命令执行权限。需要执行命令时，把命令放在 ```bash …```（或 ```sh / ```run）代码块中，每块一条命令。命令会被 DZT Code 自动执行，执行结果（stdout/stderr/退出码）会作为用户消息回传给你，请根据结果继续。只输出确实需要执行的命令，不要输出用户没有要求的破坏性命令。';
+
+const String kToolPromptAsk =
+    '\n\n[本地执行权限：按需请求] 你可以在回复中用 ```bash …```（或 ```sh / ```run）代码块请求执行本地命令，每块一条命令。用户会在界面上看到「执行」按钮，只有用户点击允许后命令才会真正执行，执行结果会回传给你。';
+
+const String kToolPromptNone =
+    '\n\n[本地执行权限：不可访问] 你没有本地命令执行权限，不要请求执行任何命令，也不要输出 ```bash``` 执行块；只能给出用户可以自己复制运行的命令文本。';
+
+/// 本地命令执行权限档位。
+/// - full：完全访问，AI 请求的命令自动执行并把结果回灌到对话
+/// - ask：按需请求，命令块在界面上展示「执行」按钮，用户点击后才执行
+/// - none：不可访问，不显示执行入口
+const String kToolFull = 'full';
+const String kToolAsk = 'ask';
+const String kToolNone = 'none';
+
+/// 命令块语言 → 可执行标记。
+bool isRunnableLanguage(String lang) {
+  final l = lang.trim().toLowerCase();
+  return l == 'bash' || l == 'sh' || l == 'shell' || l == 'run' || l == 'zsh' || l == 'cmd' || l == 'powershell' || l == 'pwsh';
+}
+
+/// 从 AI 回复文本中提取可执行命令块（```bash / ```sh / ```run …）。
+List<String> extractRunnableCommands(String text) {
+  final out = <String>[];
+  final re = RegExp('```([a-zA-Z0-9_+-]*)[ \\t]*\\n([\\s\\S]*?)```');
+  for (final m in re.allMatches(text)) {
+    if (isRunnableLanguage(m.group(1) ?? '')) {
+      final cmd = (m.group(2) ?? '').trim();
+      if (cmd.isNotEmpty) out.add(cmd);
+    }
+  }
+  return out;
+}
 
 const List<Map<String, String>> kProviderPresets = [
   {
@@ -84,6 +123,12 @@ class AiController extends ChangeNotifier {
   String systemPrompt = kDefaultSystemPrompt;
   double temperature = 0.7;
 
+  // 本地命令执行权限：full / ask / none
+  String toolPermission = kToolAsk;
+
+  // 连续自动执行的轮数保护（防止 AI 无限自跑）
+  int _autoRunDepth = 0;
+
   // 3D 预览管线
   PreviewPipeline pipeline = PreviewPipeline();
 
@@ -95,6 +140,9 @@ class AiController extends ChangeNotifier {
     await c._load();
     return c;
   }
+
+  /// 测试专用：不读写磁盘的空实例。
+  factory AiController.createForTest() => AiController(LocalStore.inMemory());
 
   // ---------------- 初始化与持久化 ----------------
   Future<void> _load() async {
@@ -115,6 +163,14 @@ class AiController extends ChangeNotifier {
     if (activeModel.isEmpty && activeProvider != null) {
       activeModel = activeProvider!.model;
     }
+    // activeModel 校验：必须属于当前提供商的可切换集合，否则回落
+    final ap = activeProvider;
+    if (ap != null && activeModel.trim().isNotEmpty) {
+      final pool = ap.switchableModels;
+      if (pool.isNotEmpty && !pool.contains(activeModel.trim())) {
+        activeModel = pool.first;
+      }
+    }
 
     final s = cfg['settings'] is Map
         ? Map<String, dynamic>.from(cfg['settings'] as Map)
@@ -131,6 +187,11 @@ class AiController extends ChangeNotifier {
     busySendMode = (s['busy_send_mode'] ?? 'queue').toString() == 'interject'
         ? 'interject'
         : 'queue';
+    toolPermission = (s['tool_permission'] ?? kToolAsk).toString();
+    if (toolPermission != kToolFull &&
+        toolPermission != kToolNone) {
+      toolPermission = kToolAsk;
+    }
     if (s['preview_pipeline'] is Map) {
       pipeline = PreviewPipeline.fromJson(
           Map<String, dynamic>.from(s['preview_pipeline'] as Map));
@@ -174,6 +235,7 @@ class AiController extends ChangeNotifier {
         'system_prompt': systemPrompt,
         'temperature': temperature,
         'busy_send_mode': busySendMode,
+        'tool_permission': toolPermission,
         'preview_pipeline': pipeline.toJson(),
       },
     });
@@ -301,6 +363,23 @@ class AiController extends ChangeNotifier {
     _notifySettings();
   }
 
+  /// 本地命令执行权限：full（完全访问）/ ask（按需请求）/ none（不可访问）。
+  Future<void> setToolPermission(String v) async {
+    toolPermission = v == kToolFull || v == kToolNone ? v : kToolAsk;
+    _notifySettings();
+  }
+
+  /// 当前权限档位附加的系统提示词。
+  String get effectiveSystemPrompt {
+    final base = systemPrompt.trim();
+    final toolTip = toolPermission == kToolFull
+        ? kToolPromptFull
+        : toolPermission == kToolNone
+            ? kToolPromptNone
+            : kToolPromptAsk;
+    return base.isEmpty ? toolTip.trim() : base + toolTip;
+  }
+
   Future<void> setTemperature(double v) async {
     temperature = v.clamp(0.0, 2.0);
     _notifySettings();
@@ -363,6 +442,11 @@ class AiController extends ChangeNotifier {
   }
 
   Future<void> _runTurn(String userText) async {
+    // 已有轮次在跑（自动回灌与用户发送并发）：排队等待处理
+    if (_streaming) {
+      _queue.insert(0, userText);
+      return;
+    }
     final provider = activeProvider;
     final model = activeModelName;
     if (provider == null || provider.baseUrl.trim().isEmpty || model.isEmpty) {
@@ -388,7 +472,7 @@ class AiController extends ChangeNotifier {
     // 2. 每次运行按时间从本地上下文读取全部历史（升序，不压缩、不截断）
     final history = await store.loadMessages(conversationId);
     final apiMessages = <Map<String, String>>[];
-    final sys = systemPrompt.trim();
+    final sys = effectiveSystemPrompt.trim();
     if (sys.isNotEmpty) {
       apiMessages.add({'role': 'system', 'content': sys});
     }
@@ -410,6 +494,7 @@ class AiController extends ChangeNotifier {
         notifyListeners();
       }
       final content = buffer.toString();
+      _lastAssistantContent = content;
       if (content.isNotEmpty) {
         final am = ChatMessage(role: 'assistant', content: content);
         await store.appendMessage(conversationId, am);
@@ -435,12 +520,106 @@ class AiController extends ChangeNotifier {
       notifyListeners();
       await refreshConversations();
     }
+
+    // 完全访问：自动执行本轮回复中的命令块，并把执行结果回灌给 AI 继续
+    if (toolPermission == kToolFull &&
+        !_stopRequested &&
+        _autoRunDepth < 6 &&
+        lastError == null) {
+      final cmds = extractRunnableCommands(_lastAssistantContent ?? '');
+      if (cmds.isNotEmpty) {
+        _autoRunDepth++;
+        for (final cmd in cmds) {
+          final result = await runLocalCommand(cmd);
+          await store.appendMessage(conversationId, result);
+          messages.add(result);
+          notifyListeners();
+        }
+        // 结果已在上下文中，作为新一轮输入让 AI 继续；
+        // 深度计数在递归返回后才递减，确保连续自动执行不超过 6 轮
+        try {
+          await _runTurn('请根据以上命令执行结果继续任务。');
+        } finally {
+          _autoRunDepth = (_autoRunDepth - 1).clamp(0, 8);
+        }
+        return;
+      }
+    }
+    _autoRunDepth = 0;
+  }
+
+  String? _lastAssistantContent;
+
+  /// 把一条（命令执行结果）消息写入本地上下文与界面（面板「按需执行」使用）。
+  Future<void> appendCommandResult(ChatMessage msg) async {
+    await store.appendMessage(conversationId, msg);
+    messages.add(msg);
+    await _saveConfig();
+    notifyListeners();
+  }
+
+  /// 执行一条本地命令（shell），返回写回上下文的结果消息。
+  Future<ChatMessage> runLocalCommand(String cmd) async {    final sw = Stopwatch()..start();
+    String stdout_ = '';
+    String stderr_ = '';
+    int code = -1;
+    bool timedOut = false;
+    try {
+      final proc = Platform.isWindows
+          ? await Process.start('cmd', ['/c', cmd], runInShell: false)
+          : await Process.start('/bin/sh', ['-c', cmd]);
+      final killer = Timer(const Duration(seconds: 120), () {
+        timedOut = true;
+        proc.kill(ProcessSignal.sigkill);
+      });
+      final so = await utf8.decoder
+          .bind(proc.stdout)
+          .fold<String>('', (a, b) => a + b);
+      final se = await utf8.decoder
+          .bind(proc.stderr)
+          .fold<String>('', (a, b) => a + b);
+      code = await proc.exitCode;
+      killer.cancel();
+      stdout_ = so;
+      stderr_ = se;
+    } catch (e) {
+      stderr_ = e.toString();
+    }
+    sw.stop();
+    String trimOut(String s, int max) {
+      s = s.replaceAll('\r\n', '\n').trim();
+      if (s.length > max) {
+        return s.substring(0, max) + '\n…（输出过长，已截断）';
+      }
+      return s;
+    }
+
+    final out = trimOut(stdout_, 6000);
+    final err = trimOut(stderr_, 3000);
+    final buf = StringBuffer()
+      ..writeln('[本地命令执行结果]')
+      ..writeln()
+      ..writeln('\$ $cmd')
+      ..writeln()
+      ..writeln(
+          '退出码: $code${timedOut ? '（超时 120s 已终止）' : ''}  耗时: ${sw.elapsedMilliseconds}ms');
+    if (out.isNotEmpty) {
+      buf..writeln()..writeln('--- stdout ---')..writeln(out);
+    }
+    if (err.isNotEmpty) {
+      buf..writeln()..writeln('--- stderr ---')..writeln(err);
+    }
+    if (out.isEmpty && err.isEmpty) {
+      buf..writeln()..writeln('（无输出）');
+    }
+    return ChatMessage(role: 'user', content: buf.toString());
   }
 
   /// 用户显式停止当前生成（并清空尚未开始的队列）。
   void stop() {
     _stopRequested = true;
     _queue.clear();
+    _autoRunDepth = 0;
     client.cancel();
     notifyListeners();
   }

@@ -108,6 +108,15 @@ class _PreviewPaneState extends State<PreviewPane> {
   Future<void> _loadModel(String spec) async {
     _loadedSpec = spec.trim();
     final token = ++_loadToken;
+    // 空白视口：不加载任何模型
+    if (_loadedSpec.isEmpty) {
+      setState(() {
+        _model = null;
+        _loading = false;
+        _loadError = null;
+      });
+      return;
+    }
     setState(() {
       _loading = true;
       _loadError = null;
@@ -196,6 +205,63 @@ class _PreviewPaneState extends State<PreviewPane> {
     );
   }
 
+  /// 空白视口引导：默认不加载任何模型，从这里选择。
+  Widget _buildEmptyHint(VSCodePalette p) {
+    Widget item(String label, IconData icon, String spec) => TextButton.icon(
+          onPressed: () {
+            if (spec == '__open') {
+              _pickModel();
+              return;
+            }
+            final np = ai.pipeline.copy()..model = spec;
+            ai.applyPipeline(np);
+          },
+          icon: Icon(icon, size: 15, color: alphaColor(p.titleBarFg, 0.8)),
+          label: Text(label, style: TextStyle(fontSize: 12, color: alphaColor(p.titleBarFg, 0.85))),
+          style: TextButton.styleFrom(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+          ),
+        );
+    return Center(
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 16),
+        decoration: BoxDecoration(
+          color: const Color(0x99101720),
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(color: alphaColor(p.titleBarFg, 0.15)),
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.view_in_ar_outlined, size: 30, color: alphaColor(p.titleBarFg, 0.5)),
+            const SizedBox(height: 8),
+            Text(
+              '空白预览',
+              style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: alphaColor(p.titleBarFg, 0.8)),
+            ),
+            const SizedBox(height: 3),
+            Text(
+              '打开本地模型，或从内置模型开始',
+              style: TextStyle(fontSize: 11, color: alphaColor(p.titleBarFg, 0.5)),
+            ),
+            const SizedBox(height: 10),
+            Wrap(
+              spacing: 4,
+              runSpacing: 4,
+              alignment: WrapAlignment.center,
+              children: [
+                item('机器人', Icons.smart_toy_outlined, 'builtin:robot'),
+                item('立方体', Icons.crop_square_outlined, 'builtin:cube'),
+                item('球体', Icons.circle_outlined, 'builtin:sphere'),
+                item('打开模型…', Icons.folder_open, '__open'),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _buildHeader(VSCodePalette p, PreviewPipeline pipe) {
     return Container(
       height: 35,
@@ -275,6 +341,68 @@ class _PreviewPaneState extends State<PreviewPane> {
               hoverBg: alphaColor(Colors.white, 0.08),
               onTap: _pickModel,
             ),
+            PopupMenuButton<String>(
+              tooltip: '切换模型（内置 / 空白）',
+              position: PopupMenuPosition.under,
+              padding: EdgeInsets.zero,
+              color: const Color(0xFF252526),
+              surfaceTintColor: Colors.transparent,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(4),
+                side: BorderSide(color: alphaColor(p.titleBarFg, 0.2)),
+              ),
+              onSelected: (value) {
+                if (value == '__open') {
+                  _pickModel();
+                  return;
+                }
+                final np = ai.pipeline.copy()..model = value;
+                ai.applyPipeline(np);
+              },
+              itemBuilder: (ctx) => [
+                for (final e in const [
+                  ('空白视口', '', Icons.remove),
+                  ('内置机器人', 'builtin:robot', Icons.smart_toy_outlined),
+                  ('内置立方体', 'builtin:cube', Icons.crop_square_outlined),
+                  ('内置球体', 'builtin:sphere', Icons.circle_outlined),
+                ])
+                  PopupMenuItem<String>(
+                    value: e.$2,
+                    height: 32,
+                    child: Row(
+                      children: [
+                        Icon(e.$3, size: 14, color: alphaColor(p.titleBarFg, 0.7)),
+                        const SizedBox(width: 7),
+                        Text(e.$1, style: const TextStyle(fontSize: 12, color: Color(0xFFCCCCCC))),
+                        const Spacer(),
+                        if (pipe.model == e.$2)
+                          Icon(Icons.check, size: 13, color: const Color(0xFF3794FF)),
+                      ],
+                    ),
+                  ),
+                const PopupMenuItem<String>(
+                  enabled: false,
+                  height: 8,
+                  padding: EdgeInsets.zero,
+                  child: Divider(height: 1, color: Color(0x33CCCCCC)),
+                ),
+                const PopupMenuItem<String>(
+                  value: '__open',
+                  height: 32,
+                  child: Row(
+                    children: [
+                      Icon(Icons.folder_open, size: 14, color: Color(0xFFB0B7C3)),
+                      SizedBox(width: 7),
+                      Text('打开本地模型 (.vrm/.glb/.gltf)…',
+                          style: TextStyle(fontSize: 12, color: Color(0xFFCCCCCC))),
+                    ],
+                  ),
+                ),
+              ],
+              child: Icon(Icons.layers_outlined,
+                  size: 15, color: alphaColor(p.titleBarFg, 0.7)),
+            ),
+            const SizedBox(width: 6),
           ],
         ],
       ),
@@ -330,6 +458,7 @@ class _PreviewPaneState extends State<PreviewPane> {
               ),
             ),
           ),
+          if (_model == null && !_loading && _loadError == null) _buildEmptyHint(p),
           if (_loading)
             const Center(
               child: Column(

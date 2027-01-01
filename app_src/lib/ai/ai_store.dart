@@ -11,6 +11,13 @@ class LocalStore {
   final Directory root;
   LocalStore(this.root);
 
+  /// 测试专用：指向系统临时目录下的独立目录，避免污染用户数据。
+  static LocalStore inMemory() {
+    final dir = Directory(
+        '${Directory.systemTemp.path}${Platform.pathSeparator}dzt_test_${DateTime.now().microsecondsSinceEpoch}');
+    return LocalStore(dir);
+  }
+
   static Future<LocalStore> open({String? homeOverride}) async {
     String home;
     final override = homeOverride ?? Platform.environment['DZT_CODE_HOME'];

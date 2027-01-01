@@ -37,7 +37,8 @@ class ModelPainter extends CustomPainter {
     final projected = Float32List(n * 2);
     final cx = size.width / 2;
     final cyScreen = size.height / 2;
-    final fit = math.min(size.width, size.height) * 0.37 * zoom;
+    // 0.30：模型已归一化到 [-1,1]，考虑透视放大（factor≈1.33）后仍留边距，避免默认视角出界
+    final fit = math.min(size.width, size.height) * 0.30 * zoom;
     const cam = 3.6;
 
     for (var i = 0; i < n; i++) {

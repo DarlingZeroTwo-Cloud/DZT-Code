@@ -178,60 +178,109 @@ class _AiPanelState extends State<AiPanel> {
               onSelected: (value) {
                 if (value == '__settings') {
                   widget.onOpenSettings();
-                } else {
+                } else if (value.startsWith('__prov:')) {
+                  final pid = value.substring('__prov:'.length);
                   for (final pr in ai.providers) {
-                    if (pr.id == value) {
+                    if (pr.id == pid) {
                       ai.setActiveSelection(pr.id, pr.model);
                       break;
                     }
                   }
+                } else {
+                  ai.setActiveSelection(ai.activeProviderId, value);
                 }
               },
-              itemBuilder: (ctx) => [
-                for (final pr in ai.providers)
-                  PopupMenuItem<String>(
-                    value: pr.id,
+              itemBuilder: (ctx) {
+                final items = <PopupMenuEntry<String>>[];
+                final cur = ai.activeProvider;
+                final models = cur?.switchableModels ?? const <String>[];
+                // 当前提供商的多模型列表
+                for (final m in models) {
+                  items.add(PopupMenuItem<String>(
+                    value: m,
                     height: 32,
                     child: SizedBox(
-                      width: 230,
+                      width: 250,
                       child: Row(
                         children: [
                           Expanded(
                             child: Text(
-                              '${pr.name} · ${pr.model.isEmpty ? '未设置模型' : pr.model}',
+                              m,
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: TextStyle(
                                 fontSize: 12,
                                 color: p.menuFg,
-                                fontWeight: pr.id == ai.activeProviderId
+                                fontWeight: m == ai.activeModelName.trim()
                                     ? FontWeight.w600
                                     : FontWeight.w400,
                               ),
                             ),
                           ),
-                          if (pr.id == ai.activeProviderId)
+                          if (m == ai.activeModelName.trim())
                             Icon(Icons.check, size: 14, color: accent),
                         ],
                       ),
                     ),
-                  ),
-                if (ai.providers.isNotEmpty)
-                  PopupMenuItem<String>(
+                  ));
+                }
+                if (cur != null && models.isEmpty) {
+                  items.add(PopupMenuItem<String>(
+                    enabled: false,
+                    height: 32,
+                    child: Text('（未设置模型，请在设置中配置）',
+                        style: TextStyle(fontSize: 12, color: alphaColor(p.menuFg, 0.5))),
+                  ));
+                }
+                // 其他提供商
+                final others = ai.providers.where((e) => e.id != ai.activeProviderId).toList();
+                if (others.isNotEmpty) {
+                  items.add(PopupMenuItem<String>(
                     enabled: false,
                     height: 8,
                     padding: EdgeInsets.zero,
                     child: Divider(height: 1, color: alphaColor(p.menuFg, 0.12)),
-                  ),
-                PopupMenuItem<String>(
+                  ));
+                  for (final pr in others) {
+                    items.add(PopupMenuItem<String>(
+                      value: '__prov:${pr.id}',
+                      height: 32,
+                      child: SizedBox(
+                        width: 250,
+                        child: Row(
+                          children: [
+                            Icon(Icons.dns_outlined, size: 13, color: alphaColor(p.menuFg, 0.55)),
+                            const SizedBox(width: 6),
+                            Expanded(
+                              child: Text(
+                                '${pr.name} · ${pr.model.isEmpty ? '未设置模型' : pr.model}',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(fontSize: 12, color: alphaColor(p.menuFg, 0.8)),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ));
+                  }
+                }
+                items.add(PopupMenuItem<String>(
+                  enabled: false,
+                  height: 8,
+                  padding: EdgeInsets.zero,
+                  child: Divider(height: 1, color: alphaColor(p.menuFg, 0.12)),
+                ));
+                items.add(PopupMenuItem<String>(
                   value: '__settings',
                   height: 32,
                   child: Text(
                     '管理提供商与模型…',
                     style: TextStyle(fontSize: 12, color: p.link),
                   ),
-                ),
-              ],
+                ));
+                return items;
+              },
               child: Container(
                 height: 26,
                 padding: const EdgeInsets.symmetric(horizontal: 8),
@@ -403,6 +452,8 @@ class _AiPanelState extends State<AiPanel> {
                 );
               }
             },
+            onRunCommand:
+                ai.toolPermission == kToolNone ? null : _runAiCommand,
           ));
         }
       }
@@ -424,9 +475,23 @@ class _AiPanelState extends State<AiPanel> {
     }
     return ListView(
       controller: _scroll,
-      padding: const EdgeInsets.fromLTRB(11, 10, 11, 12),
+      padding: const EdgeInsets.fromLTRB(11, 10, 11, 18),
       children: children,
     );
+  }
+
+  /// 「按需请求」下用户点击命令块的「执行」：执行并把结果回灌给 AI 继续。
+  Future<void> _runAiCommand(String cmd) async {
+    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+      SnackBar(
+        content: Text('正在执行命令：$cmd'),
+        duration: const Duration(seconds: 2),
+      ),
+    );
+    final result = await ai.runLocalCommand(cmd);
+    if (!mounted) return;
+    await ai.appendCommandResult(result);
+    ai.send('请根据以上命令执行结果继续任务。');
   }
 
   Widget _buildWelcome(VSCodePalette p, Color accent) {
@@ -587,6 +652,25 @@ class _AiPanelState extends State<AiPanel> {
             children: [
               Text(
                 '完全服从指令模式',
+                style: TextStyle(fontSize: 10.5, color: alphaColor(p.sideBarFg, 0.4)),
+              ),
+              const SizedBox(width: 8),
+              Icon(
+                ai.toolPermission == kToolFull
+                    ? Icons.verified_user_outlined
+                    : ai.toolPermission == kToolNone
+                        ? Icons.block_outlined
+                        : Icons.touch_app_outlined,
+                size: 11,
+                color: alphaColor(p.sideBarFg, 0.4),
+              ),
+              const SizedBox(width: 2),
+              Text(
+                ai.toolPermission == kToolFull
+                    ? '本地执行：完全访问'
+                    : ai.toolPermission == kToolNone
+                        ? '本地执行：不可访问'
+                        : '本地执行：按需请求',
                 style: TextStyle(fontSize: 10.5, color: alphaColor(p.sideBarFg, 0.4)),
               ),
               const Spacer(),
@@ -862,6 +946,7 @@ class _AssistantMessage extends StatelessWidget {
   final bool isError;
   final void Function(String code, String language) onApplyCode;
   final ValueChanged<String> onApplyPipeline;
+  final Future<void> Function(String cmd)? onRunCommand;
 
   const _AssistantMessage({
     required this.palette,
@@ -871,6 +956,7 @@ class _AssistantMessage extends StatelessWidget {
     required this.onApplyCode,
     required this.onApplyPipeline,
     this.isError = false,
+    this.onRunCommand,
   });
 
   @override
@@ -903,6 +989,7 @@ class _AssistantMessage extends StatelessWidget {
                     streaming: streaming,
                     onApplyCode: onApplyCode,
                     onApplyPipeline: onApplyPipeline,
+                    onRunCommand: streaming ? null : onRunCommand,
                   ),
                 if (!streaming)
                   Padding(
@@ -952,6 +1039,7 @@ class _AssistantContent extends StatelessWidget {
   final bool streaming;
   final void Function(String code, String language) onApplyCode;
   final ValueChanged<String> onApplyPipeline;
+  final Future<void> Function(String cmd)? onRunCommand;
 
   const _AssistantContent({
     required this.palette,
@@ -960,6 +1048,7 @@ class _AssistantContent extends StatelessWidget {
     required this.streaming,
     required this.onApplyCode,
     required this.onApplyPipeline,
+    this.onRunCommand,
   });
 
   @override
@@ -1010,6 +1099,7 @@ class _AssistantContent extends StatelessWidget {
           pipeline: parsed,
           onApplyCode: onApplyCode,
           onApplyPipeline: onApplyPipeline,
+          onRunCommand: streaming ? null : onRunCommand,
         ));
       }
     }
@@ -1089,6 +1179,7 @@ class _CodeBlock extends StatefulWidget {
   final PreviewPipeline? pipeline;
   final void Function(String code, String language) onApplyCode;
   final ValueChanged<String> onApplyPipeline;
+  final Future<void> Function(String cmd)? onRunCommand;
 
   const _CodeBlock({
     required this.palette,
@@ -1098,6 +1189,7 @@ class _CodeBlock extends StatefulWidget {
     required this.pipeline,
     required this.onApplyCode,
     required this.onApplyPipeline,
+    this.onRunCommand,
   });
 
   @override
@@ -1106,19 +1198,29 @@ class _CodeBlock extends StatefulWidget {
 
 class _CodeBlockState extends State<_CodeBlock> {
   bool _copied = false;
+  bool _running = false;
 
   @override
   Widget build(BuildContext context) {
     final p = widget.palette;
     final d = widget.data;
     final langLabel = d.language.isEmpty ? 'code' : d.language;
+    final runnable = widget.onRunCommand != null &&
+        !widget.streaming &&
+        !_running &&
+        isRunnableLanguage(d.language) &&
+        d.code.trim().length <= 3000;
     return Container(
       width: double.infinity,
       margin: const EdgeInsets.only(top: 2, bottom: 8),
       decoration: BoxDecoration(
         color: p.isDark ? const Color(0xFF12161C) : const Color(0xFFF6F8FA),
         borderRadius: BorderRadius.circular(5),
-        border: Border.all(color: alphaColor(p.sideBarFg, 0.14)),
+        border: Border.all(
+          color: _running
+              ? alphaColor(const Color(0xFF3794FF), 0.7)
+              : alphaColor(p.sideBarFg, 0.14),
+        ),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1143,6 +1245,22 @@ class _CodeBlockState extends State<_CodeBlock> {
                   ),
                 ),
                 const Spacer(),
+                if (runnable) ...[
+                  _TinyAction(
+                    palette: p,
+                    icon: _running ? Icons.hourglass_top : Icons.play_arrow_rounded,
+                    label: _running ? '执行中…' : '执行',
+                    onTap: () async {
+                      setState(() => _running = true);
+                      try {
+                        await widget.onRunCommand!.call(d.code.trim());
+                      } finally {
+                        if (mounted) setState(() => _running = false);
+                      }
+                    },
+                  ),
+                  const SizedBox(width: 2),
+                ],
                 if (!widget.streaming) ...[
                   _TinyAction(
                     palette: p,
