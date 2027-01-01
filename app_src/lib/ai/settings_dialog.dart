@@ -1164,11 +1164,18 @@ class _BehaviorPageState extends State<_BehaviorPage> {
                 ),
               ),
               const SizedBox(height: 8),
+              _SettingRow(
+                palette: p,
+                title: '生成中发送的默认行为',
+                subtitle: ai.busySendMode == 'interject' ? '直接插话' : '排队等待',
+                child: _BusyModeSwitch(palette: p, ai: ai, accent: accent),
+              ),
+              const SizedBox(height: 8),
               _InfoCard(
                 palette: p,
                 icon: Icons.check_circle_outline,
-                title: '不中断对话',
-                body: '生成过程中继续发送消息会进入队列，当前回复不会被打断，上一条结束后自动继续处理队列中的消息。只有点击“停止”才会取消当前生成。',
+                title: '排队与插话',
+                body: '生成过程中继续发送消息时可以自由选择：排队——当前回复结束后自动依次处理，绝不打断；插话——立刻打断当前生成（已生成的部分保留并写入本地上下文），新消息立即执行。输入框旁的按钮每次发送时都可以临时切换，此处只是 Enter 键的默认行为。',
               ),
               const SizedBox(height: 10),
               _InfoCard(
@@ -1536,6 +1543,73 @@ class _AboutPage extends StatelessWidget {
 }
 
 // ============================ 通用小组件 ============================
+// ============================ 生成中发送行为切换 ============================
+class _BusyModeSwitch extends StatelessWidget {
+  final VSCodePalette palette;
+  final AiController ai;
+  final Color accent;
+
+  const _BusyModeSwitch({
+    required this.palette,
+    required this.ai,
+    required this.accent,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final p = palette;
+    Widget item(String mode, IconData icon, String label) {
+      final selected = ai.busySendMode == mode;
+      return Tooltip(
+        message: mode == 'queue'
+            ? 'Enter 发送时排队等待，不打断当前生成'
+            : 'Enter 发送时直接插话，打断当前生成并立即执行',
+        child: GestureDetector(
+          onTap: () => ai.setBusySendMode(mode),
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+            decoration: BoxDecoration(
+              color: selected
+                  ? alphaColor(accent, 0.18)
+                  : alphaColor(p.editorFg, 0.05),
+              borderRadius: BorderRadius.circular(4),
+              border: Border.all(
+                color: selected
+                    ? alphaColor(accent, 0.8)
+                    : alphaColor(p.editorFg, 0.18),
+              ),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(icon, size: 14, color: selected ? accent : alphaColor(p.editorFg, 0.55)),
+                const SizedBox(width: 5),
+                Text(
+                  label,
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
+                    color: selected ? accent : alphaColor(p.editorFg, 0.75),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        item('queue', Icons.queue, '排队等待'),
+        const SizedBox(width: 6),
+        item('interject', Icons.bolt, '直接插话'),
+      ],
+    );
+  }
+}
+
 class _SettingRow extends StatelessWidget {
   final VSCodePalette palette;
   final String title;

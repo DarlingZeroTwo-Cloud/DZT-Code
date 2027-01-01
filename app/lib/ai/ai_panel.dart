@@ -71,11 +71,13 @@ class _AiPanelState extends State<AiPanel> {
     });
   }
 
-  void _sendCurrent() {
+  void _sendCurrent({bool? interject}) {
     final text = _inputCtrl.text.trim();
     if (text.isEmpty) return;
+    // 生成中：未显式选择时按设置的默认行为（排队 / 插话）
+    final doInterject = interject ?? (ai.isStreaming && ai.busySendMode == 'interject');
     _inputCtrl.clear();
-    ai.send(text);
+    ai.send(text, interject: doInterject);
     if (!ai.isStreaming) {
       // 等待 controller 进入 streaming 状态后再滚动
     }
@@ -568,7 +570,11 @@ class _AiPanelState extends State<AiPanel> {
                 cursorWidth: 1.4,
                 decoration: InputDecoration(
                   isDense: true,
-                  hintText: '向 DZT AI 发送指令…（Enter 发送 / Shift+Enter 换行）',
+                  hintText: ai.isStreaming
+                      ? (ai.busySendMode == 'interject'
+                          ? '生成中：Enter 直接插话 / Shift+Enter 换行'
+                          : '生成中：Enter 排队发送 / Shift+Enter 换行')
+                      : '向 DZT AI 发送指令…（Enter 发送 / Shift+Enter 换行）',
                   hintStyle: TextStyle(fontSize: 12, color: p.inputPlaceholder),
                   border: InputBorder.none,
                   contentPadding: const EdgeInsets.fromLTRB(9, 8, 9, 8),
@@ -599,6 +605,42 @@ class _AiPanelState extends State<AiPanel> {
                       ),
                       alignment: Alignment.center,
                       child: const Icon(Icons.stop, size: 16, color: Color(0xFFF48771)),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 7),
+                Tooltip(
+                  message: '直接插话：打断当前生成并立即发送（已生成内容会保留，排队消息不受影响）',
+                  child: MouseRegion(
+                    cursor: SystemMouseCursors.click,
+                    child: GestureDetector(
+                      onTap: () => _sendCurrent(interject: true),
+                      child: Container(
+                        height: 30,
+                        padding: const EdgeInsets.symmetric(horizontal: 10),
+                        decoration: BoxDecoration(
+                          color: alphaColor(const Color(0xFFD7BA7E), 0.14),
+                          borderRadius: BorderRadius.circular(5),
+                          border: Border.all(
+                            color: alphaColor(const Color(0xFFD7BA7E), 0.65),
+                          ),
+                        ),
+                        child: const Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(Icons.bolt, size: 15, color: Color(0xFFD7BA7E)),
+                            SizedBox(width: 4),
+                            Text(
+                              '插话发送',
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                                color: Color(0xFFD7BA7E),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
                     ),
                   ),
                 ),

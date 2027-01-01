@@ -64,6 +64,9 @@ class AiController extends ChangeNotifier {
   String streamText = '';
   String? lastError;
 
+  // 生成中再发送的默认行为：queue=排队等待；interject=直接插话（打断当前生成）
+  String busySendMode = 'queue';
+
   // 本地编辑
   Map<String, String> edits = {};
   Timer? _editSaveTimer;
@@ -125,6 +128,9 @@ class AiController extends ChangeNotifier {
     panelOpacity = _d(s['panel_opacity'], 0.92).clamp(0.4, 1.0);
     systemPrompt = (s['system_prompt'] ?? kDefaultSystemPrompt).toString();
     temperature = _d(s['temperature'], 0.7).clamp(0.0, 2.0);
+    busySendMode = (s['busy_send_mode'] ?? 'queue').toString() == 'interject'
+        ? 'interject'
+        : 'queue';
     if (s['preview_pipeline'] is Map) {
       pipeline = PreviewPipeline.fromJson(
           Map<String, dynamic>.from(s['preview_pipeline'] as Map));
@@ -167,6 +173,7 @@ class AiController extends ChangeNotifier {
         'panel_opacity': panelOpacity,
         'system_prompt': systemPrompt,
         'temperature': temperature,
+        'busy_send_mode': busySendMode,
         'preview_pipeline': pipeline.toJson(),
       },
     });
@@ -288,6 +295,12 @@ class AiController extends ChangeNotifier {
     _notifySettings();
   }
 
+  /// 生成中再发送时的默认行为（面板按钮仍可临时选择另一种）。
+  Future<void> setBusySendMode(String mode) async {
+    busySendMode = mode == 'interject' ? 'interject' : 'queue';
+    _notifySettings();
+  }
+
   Future<void> setTemperature(double v) async {
     temperature = v.clamp(0.0, 2.0);
     _notifySettings();
@@ -310,7 +323,13 @@ class AiController extends ChangeNotifier {
   bool get isStreaming => _streaming;
   List<String> get queuedTexts => List.unmodifiable(_queue);
 
-  Future<void> send(String text) async {
+  /// 发送一条消息。
+  ///
+  /// - 空闲时立即开始生成。
+  /// - 生成中且 [interject] 为 false：进入队列，当前回复结束后依次处理（不打断）。
+  /// - 生成中且 [interject] 为 true：直接插话——打断当前生成（已生成的部分会保留
+  ///   并写入本地上下文），新消息插到队首立即执行，原先排队的消息在它之后继续。
+  Future<void> send(String text, {bool interject = false}) async {
     final t = text.trim();
     if (t.isEmpty) return;
     if (!isConfigured) {
@@ -319,6 +338,14 @@ class AiController extends ChangeNotifier {
       return;
     }
     lastError = null;
+    if (_streaming && interject) {
+      // 直接插话：不打断已排队消息的顺序，只是插到最前面并停止当前生成
+      _queue.insert(0, t);
+      _stopRequested = true;
+      client.cancel();
+      notifyListeners();
+      return;
+    }
     _queue.add(t);
     notifyListeners();
     // 正在生成时不打断，依次处理队列
@@ -343,6 +370,8 @@ class AiController extends ChangeNotifier {
       notifyListeners();
       return;
     }
+    // 新一轮开始：重置客户端的取消标记（cancel 可能发生在上一轮收尾阶段）
+    client.beginTurn();
     _streaming = true;
     _stopRequested = false;
     streamText = '';

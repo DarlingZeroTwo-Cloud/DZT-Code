@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io' show HttpClient;
 
 import 'package:http/http.dart' as http;
 
@@ -14,16 +15,52 @@ class AiException implements Exception {
 
 /// OpenAI 兼容接口客户端：支持 SSE 流式对话、非流式补全、模型列表、连接测试。
 class AiClient {
-  http.Client? _active;
+  HttpClient? _activeIo;
+  StreamSubscription<String>? _streamSub;
+  StreamController<String>? _streamOut;
 
-  bool get busy => _active != null;
+  /// 跨阶段取消标记：cancel() 可能发生在流式传输尚未建立时
+  /// （请求还在落盘/组装阶段），此时没有可关闭的 out/sub，
+  /// 用该标记保证新建立的流立即结束，避免当轮永久挂起。
+  bool _cancelRequested = false;
 
-  /// 仅由用户显式点击“停止”时调用；正常对话不会被打断。
+  /// 仅供测试注入：替代真实 SSE 传输的增量内容流（跳过网络层）。
+  Stream<String> Function(
+    AiProviderConfig provider,
+    String model,
+    List<Map<String, String>> messages,
+    double temperature,
+  )? streamFactoryForTest;
+
+  bool get busy => _activeIo != null || _streamSub != null;
+
+  /// 每轮对话开始时调用：重置取消标记。
+  void beginTurn() {
+    _cancelRequested = false;
+  }
+
+  /// 由用户显式点击“停止”或“直接插话”时调用。
+  /// 立即中止底层流式响应（包括尚未收到响应头的请求）；
+  /// 已生成的部分内容会作为正常结束返回（不抛错），
+  /// 由调用方负责保存并写入本地上下文。
   void cancel() {
+    _cancelRequested = true;
+    final out = _streamOut;
+    final sub = _streamSub;
+    final io = _activeIo;
+    _streamOut = null;
+    _streamSub = null;
+    _activeIo = null;
     try {
-      _active?.close();
+      out?.close();
     } catch (_) {}
-    _active = null;
+    try {
+      sub?.cancel();
+    } catch (_) {}
+    // force: true 才能中止进行中的连接（默认 close 不会断开活跃请求）
+    try {
+      io?.close(force: true);
+    } catch (_) {}
   }
 
   Map<String, String> _headers(AiProviderConfig p) {
@@ -132,6 +169,10 @@ class AiClient {
   }
 
   /// 流式对话：仅抛出异常，不主动中断；停止只由 cancel() 触发。
+  ///
+  /// 结构：真实传输 [_ioSseStream]（或测试注入流）→ 转发控制器 out → 消费方。
+  /// cancel() 关闭转发流 → 消费方（await for）正常结束并拿到已生成的部分内容，
+  /// 同时取消订阅并以 force 模式中止底层连接，不再等待服务器推送完整回复。
   Stream<String> streamChat({
     required AiProviderConfig provider,
     required String model,
@@ -144,47 +185,104 @@ class AiClient {
     if (model.trim().isEmpty) {
       throw AiException('尚未选择模型');
     }
-    final client = http.Client();
-    _active = client;
+    // cancel() 可能在本轮流建立前发生：立即结束本轮，避免挂起
+    if (_cancelRequested) {
+      _cancelRequested = false;
+      return;
+    }
+    final out = StreamController<String>();
+    _streamOut = out;
+    StreamSubscription<String>? sub;
     try {
-      final req = http.Request('POST', Uri.parse(provider.chatEndpoint));
-      req.headers.addAll(_headers(provider));
-      req.body = jsonEncode({
+      final src = streamFactoryForTest != null
+          ? streamFactoryForTest!(provider, model, messages, temperature)
+          : _ioSseStream(provider, model, messages, temperature);
+      sub = src.listen(
+        (content) {
+          if (!out.isClosed) out.add(content);
+        },
+        onError: (Object e, StackTrace st) {
+          if (!out.isClosed) {
+            out.addError(
+              e is AiException ? e : AiException(_friendlyNetworkError(e)),
+              st,
+            );
+          }
+        },
+        onDone: () {
+          if (!out.isClosed) out.close();
+        },
+        cancelOnError: true,
+      );
+      _streamSub = sub;
+      yield* out.stream;
+    } on AiException {
+      rethrow;
+    } catch (e) {
+      throw e is AiException ? e : AiException(_friendlyNetworkError(e));
+    } finally {
+      if (identical(_streamSub, sub)) _streamSub = null;
+      if (identical(_streamOut, out)) _streamOut = null;
+      try {
+        await sub?.cancel();
+      } catch (_) {}
+      try {
+        await out.close();
+      } catch (_) {}
+    }
+  }
+
+  /// 真实 SSE 传输：dart:io HttpClient，增量产出内容片段。
+  Stream<String> _ioSseStream(
+    AiProviderConfig provider,
+    String model,
+    List<Map<String, String>> messages,
+    double temperature,
+  ) async* {
+    final io = HttpClient();
+    io.connectionTimeout = const Duration(seconds: 30);
+    _activeIo = io;
+    try {
+      final req = await io.openUrl('POST', Uri.parse(provider.chatEndpoint));
+      _headers(provider).forEach((k, v) => req.headers.set(k, v));
+      final bodyBytes = utf8.encode(jsonEncode({
         'model': model.trim(),
         'messages': messages,
         'stream': true,
         'temperature': temperature,
-      });
-      final resp = await client.send(req);
+      }));
+      // 显式设置 Content-Length，避免 dart:io 在长度未知时改用 chunked 编码
+      // （部分服务端无法解码 chunked 请求体）
+      req.contentLength = bodyBytes.length;
+      req.add(bodyBytes);
+      final resp = await req.close().timeout(const Duration(seconds: 60));
       if (resp.statusCode < 200 || resp.statusCode >= 300) {
-        final body = await resp.stream.bytesToString();
+        final body = await utf8.decoder.bind(resp).join();
         throw AiException(_extractError(resp.statusCode, body));
       }
       final lines =
-          resp.stream.transform(utf8.decoder).transform(const LineSplitter());
+          resp.transform(utf8.decoder).transform(const LineSplitter());
       await for (final line in lines) {
         final t = line.trim();
         if (t.isEmpty || t.startsWith(':')) continue;
         if (!t.startsWith('data:')) continue;
         final data = t.substring(5).trim();
-        if (data == '[DONE]') break;
+        if (data == '[DONE]') return;
         try {
           final decoded = jsonDecode(data);
           if (decoded is! Map) continue;
           final choices = decoded['choices'];
-          if (choices is List && choices.isNotEmpty) {
-            final choice = choices[0];
-            if (choice is Map) {
-              final delta = choice['delta'];
-              if (delta is Map) {
-                final content = delta['content'];
-                if (content is String && content.isNotEmpty) yield content;
-              } else {
-                final msg = choice['message'];
-                if (msg is Map && msg['content'] is String) {
-                  final c = msg['content'] as String;
-                  if (c.isNotEmpty) yield c;
-                }
+          if (choices is List && choices.isNotEmpty && choices[0] is Map) {
+            final choice = choices[0] as Map;
+            final delta = choice['delta'];
+            if (delta is Map && delta['content'] is String) {
+              final c = delta['content'] as String;
+              if (c.isNotEmpty) yield c;
+            } else {
+              final msg = choice['message'];
+              if (msg is Map && msg['content'] is String) {
+                final c = msg['content'] as String;
+                if (c.isNotEmpty) yield c;
               }
             }
           }
@@ -192,17 +290,10 @@ class AiClient {
           // 忽略单条解析失败的分片，继续读取后续内容
         }
       }
-    } on AiException {
-      rethrow;
-    } catch (e) {
-      if (_active == null) {
-        throw AiException('已停止生成');
-      }
-      throw AiException(_friendlyNetworkError(e));
     } finally {
-      if (identical(_active, client)) _active = null;
+      if (identical(_activeIo, io)) _activeIo = null;
       try {
-        client.close();
+        io.close(force: true);
       } catch (_) {}
     }
   }

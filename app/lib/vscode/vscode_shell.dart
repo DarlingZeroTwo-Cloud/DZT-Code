@@ -814,7 +814,7 @@ class _VSCodeShellState extends State<VSCodeShell> {
               ),
               const SizedBox(height: 6),
               Text(
-                '版本 1.1.0 · AI 驱动的工作台',
+                '版本 1.2.0 · AI 驱动的工作台',
                 style: TextStyle(
                   fontSize: 12.5,
                   color: alphaColor(p.editorFg, 0.65),

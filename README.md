@@ -9,8 +9,11 @@
 
 ### 右侧常驻 AI 分区
 - 流式对话（SSE），实时显示 token；支持多会话与本地历史
-- 会话进行中继续输入会自动进入**队列**，当前回复不会被打断，上一条结束后自动继续
-- 显式停止按钮才会停止当前生成，并保留已生成的部分内容
+- **生成中再发送可选「排队」或「插话」**：
+  - 排队——当前回复不打断，结束后自动依次处理队列；气泡上会标注「排队中 · 当前回复结束后发送」
+  - 插话——立即打断当前生成（已生成的部分保留并写入本地上下文），新消息马上执行，原有排队消息不受影响
+  - 生成中输入框旁同时提供「⚡ 插话发送」「排队发送」两个按钮，Enter 默认行为可在设置 → AI 行为中配置
+- 显式停止按钮才会停止当前生成（并清空队列），已生成的部分内容保留
 - 回复中的代码块可直接「应用到编辑器」，JSON 管线块可直接「应用到管线」
 - 系统提示词默认「完全服从用户指令」模式，可在设置中自定义
 
@@ -60,6 +63,14 @@
 |---|---|
 | ![设置-模型服务](docs/screenshots/settings-providers.png) | ![设置-个性化](docs/screenshots/settings-personalization.png) |
 
+![设置-AI 行为（排队/插话默认值）](docs/screenshots/settings-behavior.png)
+
+## 生成中发送：排队与插话
+
+| 生成中按钮 | 排队效果 | 插话打断 |
+|---|---|---|
+| ![生成中按钮](docs/screenshots/busy-send-buttons.png) | ![排队](docs/screenshots/busy-queue.png) | ![插话](docs/screenshots/busy-interject.png) |
+
 ![设置-本地上下文](docs/screenshots/settings-local-context.png)
 
 ## 快捷操作
@@ -69,6 +80,7 @@
 | `Ctrl+Shift+P` | 命令面板 |
 | `Ctrl+P` | 快速打开文件 |
 | `Ctrl+Shift+A` | 展开/收起右侧 AI 面板 |
+| 生成中 Enter | 按默认行为发送（排队 / 插话，可在设置中配置） |
 | `Ctrl+Space` | AI 补全当前代码 |
 | `Ctrl+Shift+E / F / G / D / X` | 资源管理器 / 搜索 / 源代码管理 / 运行 / 扩展 |
 | `Ctrl+B` / `Ctrl+J` / `` Ctrl+` `` | 侧边栏 / 面板 / 终端 |
