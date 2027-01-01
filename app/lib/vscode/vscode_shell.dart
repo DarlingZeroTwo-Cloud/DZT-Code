@@ -1,10 +1,14 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-import '../state.dart';
+import '../ai/ai_controller.dart';
+import '../ai/ai_panel.dart';
+import '../ai/settings_dialog.dart';
+import '../preview/preview_pane.dart';
 import 'vscode_data.dart';
 import 'vscode_editor.dart';
 import 'vscode_panel.dart';
@@ -16,24 +20,36 @@ import 'vscode_widgets.dart';
 /// VS Code 风格工作台主界面。
 /// 目前只负责界面层，AI 对话与真实文件系统将在后续版本接入。
 class VSCodeShell extends StatefulWidget {
-  final AppState state;
-  const VSCodeShell({super.key, required this.state});
+  final AiController ai;
+  const VSCodeShell({super.key, required this.ai});
 
   @override
   State<VSCodeShell> createState() => _VSCodeShellState();
 }
 
 class _VSCodeShellState extends State<VSCodeShell> {
-  // 活动栏 / 侧边栏
+  // 活动栏 / 侧边栏（AI 优先布局：默认收起）
   int _activity = 0;
-  bool _sidebarVisible = true;
-  double _sidebarWidth = 260;
+  bool _sidebarVisible = false;
+  double _sidebarWidth = 250;
 
-  // 底部面板
-  bool _panelVisible = true;
+  // 底部面板（默认收起，可随时打开终端）
+  bool _panelVisible = false;
   bool _panelMaximized = false;
   String _panelTab = 'terminal';
   double _panelHeight = 228;
+
+  // 预览分区 & 右侧 AI 分区
+  bool _previewVisible = true;
+  double _previewWidth = 344;
+  bool _aiVisible = true;
+  double _aiWidth = 372;
+
+  // 编辑器控制器（每个文件标签一个）
+  final Map<String, CodeEditingController> _editControllers = {};
+  bool _aiCompleting = false;
+  int _statusLine = 1;
+  int _statusCol = 1;
 
   // 编辑器标签页
   final List<EditorTab> _tabs = [
@@ -66,15 +82,189 @@ class _VSCodeShellState extends State<VSCodeShell> {
     super.initState();
     // 全局快捷键：不依赖当前焦点（点击侧边栏输入框后仍可触发）
     HardwareKeyboard.instance.addHandler(_handleGlobalKey);
+    widget.ai.settingsRevision.addListener(_onSettingsChanged);
+  }
+
+  void _onSettingsChanged() {
+    if (mounted) setState(() {});
   }
 
   @override
   void dispose() {
     HardwareKeyboard.instance.removeHandler(_handleGlobalKey);
+    widget.ai.settingsRevision.removeListener(_onSettingsChanged);
     _notificationTimer?.cancel();
     _paletteCtrl.dispose();
     _paletteFocus.dispose();
+    for (final c in _editControllers.values) {
+      c.dispose();
+    }
     super.dispose();
+  }
+
+  CodeEditingController? _controllerFor(EditorTab? tab, VSCodePalette p) {
+    if (tab == null || tab.isWelcome || tab.language == 'image') return null;
+    final existing = _editControllers[tab.id];
+    if (existing != null) return existing;
+    final c = CodeEditingController(
+      text: tab.content,
+      palette: p,
+      language: tab.language,
+      fontSize: widget.ai.editorFontSize,
+    );
+    _editControllers[tab.id] = c;
+    return c;
+  }
+
+  void _onContentChanged(String text) {
+    final tab = _activeTab;
+    if (tab == null || tab.isWelcome) return;
+    final wasDirty = tab.dirty;
+    tab.content = text;
+    tab.dirty = true;
+    widget.ai.updateFileContent(tab.path, text);
+    if (!wasDirty && mounted) setState(() {});
+  }
+
+  void _onCursorMoved(int line, int column) {
+    if (_statusLine == line && _statusCol == column) return;
+    setState(() {
+      _statusLine = line;
+      _statusCol = column;
+    });
+  }
+
+  String _langFromCodeLabel(String label) {
+    switch (label.trim().toLowerCase()) {
+      case 'dart':
+        return 'dart';
+      case 'json':
+        return 'json';
+      case 'yaml':
+      case 'yml':
+        return 'yaml';
+      case 'python':
+      case 'py':
+        return 'python';
+      case 'markdown':
+      case 'md':
+        return 'markdown';
+      default:
+        return 'plaintext';
+    }
+  }
+
+  void _applyAiCode(String code, String language) {
+    final p = VSCodePalette.of(context);
+    EditorTab? tab = _activeTab;
+    if (tab == null || tab.isWelcome || tab.language == 'image') {
+      _untitledSeq++;
+      final lang = _langFromCodeLabel(language);
+      String ext = 'txt';
+      if (lang == 'dart') ext = 'dart';
+      if (lang == 'json') ext = 'json';
+      if (lang == 'yaml') ext = 'yaml';
+      if (lang == 'python') ext = 'py';
+      if (lang == 'markdown') ext = 'md';
+      final id = 'ai-${DateTime.now().millisecondsSinceEpoch}';
+      tab = EditorTab(
+        id: id,
+        name: 'AI生成-$_untitledSeq.$ext',
+        path: id,
+        language: lang,
+        content: code,
+        dirty: true,
+      );
+      _tabs.add(tab);
+      _activeTabId = id;
+      _editControllers[id] = CodeEditingController(
+        text: code,
+        palette: p,
+        language: lang,
+        fontSize: widget.ai.editorFontSize,
+      );
+      widget.ai.updateFileContent(id, code);
+    } else {
+      final ctrl = _controllerFor(tab, p);
+      if (ctrl != null) {
+        ctrl.value = TextEditingValue(
+          text: code,
+          selection: TextSelection.collapsed(offset: code.length),
+        );
+        tab.content = code;
+        tab.dirty = true;
+        widget.ai.updateFileContent(tab.path, code);
+      }
+    }
+    setState(() {
+      _cursorLine = 0;
+      _statusLine = 1;
+      _statusCol = 1;
+    });
+    _showNotification('AI 代码已应用到编辑器：${tab.name}');
+  }
+
+  Future<void> _aiComplete() async {
+    if (_aiCompleting) return;
+    final tab = _activeTab;
+    if (tab == null || tab.isWelcome || tab.language == 'image') {
+      _showNotification('请先打开一个代码文件，再使用 AI 补全');
+      return;
+    }
+    if (!widget.ai.isConfigured) {
+      _showNotification('请先在设置中配置 AI 提供商与模型');
+      return;
+    }
+    final p = VSCodePalette.of(context);
+    final ctrl = _controllerFor(tab, p);
+    if (ctrl == null) return;
+    final text = ctrl.text;
+    final sel = ctrl.selection;
+    final start = sel.isValid ? sel.start.clamp(0, text.length) : text.length;
+    final end = sel.isValid ? sel.end.clamp(0, text.length) : text.length;
+    setState(() => _aiCompleting = true);
+    try {
+      final completion = await widget.ai.completeCode(
+        language: tab.language,
+        filePath: tab.path,
+        before: text.substring(0, start),
+        after: text.substring(end),
+      );
+      if (!mounted) return;
+      if (completion.trim().isEmpty) {
+        _showNotification('AI 没有返回补全内容');
+        return;
+      }
+      final newText = text.substring(0, start) + completion + text.substring(end);
+      final newOffset = start + completion.length;
+      ctrl.value = TextEditingValue(
+        text: newText,
+        selection: TextSelection.collapsed(offset: newOffset),
+      );
+      tab.content = newText;
+      tab.dirty = true;
+      widget.ai.updateFileContent(tab.path, newText);
+      _showNotification('已插入 AI 补全内容（${completion.length} 字符）');
+    } catch (e) {
+      if (mounted) _showNotification('AI 补全失败：$e');
+    } finally {
+      if (mounted) setState(() => _aiCompleting = false);
+    }
+  }
+
+  void _askAiPipeline() {
+    final current = const JsonEncoder.withIndent('  ').convert(widget.ai.pipeline.toJson());
+    if (!_aiVisible) setState(() => _aiVisible = true);
+    widget.ai.send(
+      '请优化/修改当前的 3D 预览管线。只返回一个 JSON 代码块，字段包括 model、autoRotate、speed、yaw、pitch、zoom、scale、color、background、wireframe。当前管线：\n```json\n$current\n```',
+    );
+  }
+
+  void _openSettings({int category = 0}) {
+    showDialog<void>(
+      context: context,
+      builder: (_) => SettingsDialog(ai: widget.ai, initialCategory: category),
+    );
   }
 
   EditorTab? get _activeTab {
@@ -102,7 +292,15 @@ class _VSCodeShellState extends State<VSCodeShell> {
       }
       return true;
     }
+    if (key == LogicalKeyboardKey.space) {
+      _aiComplete();
+      return true;
+    }
     if (shift) {
+      if (key == LogicalKeyboardKey.keyA) {
+        setState(() => _aiVisible = !_aiVisible);
+        return true;
+      }
       if (key == LogicalKeyboardKey.keyE) {
         _executeAction('activity.0');
         return true;
@@ -194,10 +392,12 @@ class _VSCodeShellState extends State<VSCodeShell> {
         name: file.name,
         path: file.path,
         language: file.language,
-        content: file.content,
+        content: widget.ai.fileContent(file.path, file.content),
       ));
       _activeTabId = file.path;
       _cursorLine = 0;
+      _statusLine = 1;
+      _statusCol = 1;
     });
   }
 
@@ -249,6 +449,8 @@ class _VSCodeShellState extends State<VSCodeShell> {
     setState(() {
       _activeTabId = id;
       _cursorLine = 0;
+      _statusLine = 1;
+      _statusCol = 1;
     });
   }
 
@@ -256,6 +458,8 @@ class _VSCodeShellState extends State<VSCodeShell> {
     final index = _tabs.indexWhere((t) => t.id == id);
     if (index < 0) return;
     final wasActive = _activeTabId == id;
+    final ctrl = _editControllers.remove(id);
+    ctrl?.dispose();
     setState(() {
       _tabs.removeAt(index);
       if (wasActive) {
@@ -307,7 +511,7 @@ class _VSCodeShellState extends State<VSCodeShell> {
   void _toggleTheme() {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final next = isDark ? 'light' : 'dark';
-    widget.state.setThemeMode(next);
+    widget.ai.setThemeMode(next);
     _showNotification('颜色主题已切换为 ${next == 'dark' ? 'Dark+' : 'Light+'}');
   }
 
@@ -372,6 +576,24 @@ class _VSCodeShellState extends State<VSCodeShell> {
         label: '视图: 切换面板',
         shortcut: 'Ctrl+J',
         action: 'view.togglePanel',
+      ),
+      _PaletteItem(
+        label: '视图: 切换预览分区',
+        action: 'view.togglePreview',
+      ),
+      _PaletteItem(
+        label: '视图: 切换 AI 面板',
+        shortcut: 'Ctrl+Shift+A',
+        action: 'view.toggleAi',
+      ),
+      _PaletteItem(
+        label: 'AI: 补全当前代码',
+        shortcut: 'Ctrl+Space',
+        action: 'ai.complete',
+      ),
+      _PaletteItem(
+        label: 'AI: 打开设置',
+        action: 'ai.settings',
       ),
       _PaletteItem(
         label: '转到: 转到文件…',
@@ -466,7 +688,7 @@ class _VSCodeShellState extends State<VSCodeShell> {
         _saveActive();
         break;
       case 'file.preferences':
-        _showNotification('首选项：可在命令面板（Ctrl+Shift+P）中切换颜色主题');
+        _openSettings(category: 1);
         break;
       case 'file.close':
         _closeActive();
@@ -488,6 +710,18 @@ class _VSCodeShellState extends State<VSCodeShell> {
         break;
       case 'view.togglePanel':
         _togglePanel();
+        break;
+      case 'view.togglePreview':
+        setState(() => _previewVisible = !_previewVisible);
+        break;
+      case 'view.toggleAi':
+        setState(() => _aiVisible = !_aiVisible);
+        break;
+      case 'ai.complete':
+        _aiComplete();
+        break;
+      case 'ai.settings':
+        _openSettings();
         break;
       case 'view.openView':
         _showNotification('打开视图：请使用命令面板（Ctrl+Shift+P）');
@@ -580,7 +814,7 @@ class _VSCodeShellState extends State<VSCodeShell> {
               ),
               const SizedBox(height: 6),
               Text(
-                '版本 1.0.0 · 界面重构预览',
+                '版本 1.1.0 · AI 驱动的工作台',
                 style: TextStyle(
                   fontSize: 12.5,
                   color: alphaColor(p.editorFg, 0.65),
@@ -588,7 +822,7 @@ class _VSCodeShellState extends State<VSCodeShell> {
               ),
               const SizedBox(height: 14),
               Text(
-                '基于 darling-ai 重构的 VS Code 风格本地 AI 编程工作台。\nAI 对话、代码补全与终端执行将在后续版本接入。',
+                '以 AI 为核心的本地编程工作台：右侧常驻 AI 面板、本地无限上下文、\nAI 代码补全、3D / VRM 预览与管线编辑。',
                 textAlign: TextAlign.center,
                 style: TextStyle(
                   fontSize: 12.5,
@@ -639,6 +873,10 @@ class _VSCodeShellState extends State<VSCodeShell> {
                     palette: p,
                     windowTitle: windowTitle,
                     onAction: _executeAction,
+                    onToggleAi: () => setState(() => _aiVisible = !_aiVisible),
+                    aiVisible: _aiVisible,
+                    onTogglePreview: () => setState(() => _previewVisible = !_previewVisible),
+                    previewVisible: _previewVisible,
                   ),
                   Expanded(
                     child: Row(
@@ -686,6 +924,29 @@ class _VSCodeShellState extends State<VSCodeShell> {
                           ),
                         ],
                         Expanded(child: _buildEditorColumn(p, tab)),
+                        if (_aiVisible) ...[
+                          _ResizeHandle(
+                            axis: Axis.horizontal,
+                            palette: p,
+                            onDrag: (details) {
+                              setState(() {
+                                _aiWidth = (_aiWidth - details.delta.dx)
+                                    .clamp(300.0, 620.0);
+                              });
+                            },
+                          ),
+                          SizedBox(
+                            width: _aiWidth,
+                            child: AiPanel(
+                              ai: widget.ai,
+                              onOpenSettings: () => _openSettings(),
+                              onCollapse: () => setState(() => _aiVisible = false),
+                              onApplyCode: _applyAiCode,
+                              onCompleteCode: _aiComplete,
+                              onAskPreview: _askAiPipeline,
+                            ),
+                          ),
+                        ],
                       ],
                     ),
                   ),
@@ -693,8 +954,8 @@ class _VSCodeShellState extends State<VSCodeShell> {
                     palette: p,
                     panelVisible: _panelVisible,
                     language: language,
-                    line: _cursorLine + 1,
-                    column: 1,
+                    line: _statusLine,
+                    column: _statusCol,
                     onTogglePanel: _togglePanel,
                     onShowProblems: () => _showPanel('problems'),
                     onLanguageTap: () => _openPalette(mode: 'commands'),
@@ -717,24 +978,62 @@ class _VSCodeShellState extends State<VSCodeShell> {
         final maxPanel = math.max(90.0, h - 130.0);
         final rawPanel = _panelMaximized ? h * 0.64 : _panelHeight;
         final panelHeight = rawPanel.clamp(90.0, maxPanel).toDouble();
+        final controller = _controllerFor(tab, p);
+        final editor = VscodeEditorArea(
+          palette: p,
+          tabs: _tabs,
+          activeTabId: tab?.id,
+          cursorLine: _cursorLine,
+          onActivate: _activateTab,
+          onClose: _closeTab,
+          onCursorLine: (line) => setState(() => _cursorLine = line),
+          onNewFile: _newUntitled,
+          onOpenFile: () => _openPalette(mode: 'files'),
+          onOpenFolder: () => _executeAction('file.openFolder'),
+          onCloneRepo: () => _showNotification('克隆 Git 仓库：后续版本接入'),
+          onOpenPalette: () => _openPalette(),
+          onOpenRecent: (name) =>
+              _showNotification('打开最近项目：$name（界面演示）'),
+          editingController: controller,
+          onContentChanged: _onContentChanged,
+          onCursorMoved: _onCursorMoved,
+          onAiComplete: _aiComplete,
+          aiCompleting: _aiCompleting,
+          bgImagePath: widget.ai.bgImage,
+          bgOpacity: widget.ai.bgOpacity,
+          bgBlur: widget.ai.bgBlur,
+          editorFontSize: widget.ai.editorFontSize,
+          previewVisible: _previewVisible,
+          onTogglePreview: () => setState(() => _previewVisible = !_previewVisible),
+        );
         return Column(
           children: [
             Expanded(
-              child: VscodeEditorArea(
-                palette: p,
-                tabs: _tabs,
-                activeTabId: tab?.id,
-                cursorLine: _cursorLine,
-                onActivate: _activateTab,
-                onClose: _closeTab,
-                onCursorLine: (line) => setState(() => _cursorLine = line),
-                onNewFile: _newUntitled,
-                onOpenFile: () => _openPalette(mode: 'files'),
-                onOpenFolder: () => _executeAction('file.openFolder'),
-                onCloneRepo: () => _showNotification('克隆 Git 仓库：后续版本接入'),
-                onOpenPalette: () => _openPalette(),
-                onOpenRecent: (name) =>
-                    _showNotification('打开最近项目：$name（界面演示）'),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Expanded(child: editor),
+                  if (_previewVisible) ...[
+                    _ResizeHandle(
+                      axis: Axis.horizontal,
+                      palette: p,
+                      onDrag: (details) {
+                        setState(() {
+                          _previewWidth = (_previewWidth - details.delta.dx)
+                              .clamp(260.0, 620.0);
+                        });
+                      },
+                    ),
+                    SizedBox(
+                      width: _previewWidth,
+                      child: PreviewPane(
+                        ai: widget.ai,
+                        onAskAi: _askAiPipeline,
+                        onOpenSettings: () => _openSettings(category: 4),
+                      ),
+                    ),
+                  ],
+                ],
               ),
             ),
             if (_panelVisible) ...[
@@ -755,7 +1054,7 @@ class _VSCodeShellState extends State<VSCodeShell> {
                 child: VscodePanel(
                   palette: p,
                   active: _panelTab,
-                  onSelect: (tab) => _showPanel(tab),
+                  onSelect: (t) => _showPanel(t),
                   onClose: () => setState(() => _panelVisible = false),
                   onToggleMaximize: () =>
                       setState(() => _panelMaximized = !_panelMaximized),

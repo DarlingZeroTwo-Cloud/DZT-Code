@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import 'vscode_theme.dart';
+import 'vscode_widgets.dart';
 
 class _MenuEntry {
   final String label;
@@ -120,12 +121,20 @@ class VscodeTitleBar extends StatelessWidget {
   final VSCodePalette palette;
   final String windowTitle;
   final ValueChanged<String> onAction;
+  final VoidCallback? onToggleAi;
+  final bool aiVisible;
+  final VoidCallback? onTogglePreview;
+  final bool previewVisible;
 
   const VscodeTitleBar({
     super.key,
     required this.palette,
     required this.windowTitle,
     required this.onAction,
+    this.onToggleAi,
+    this.aiVisible = true,
+    this.onTogglePreview,
+    this.previewVisible = true,
   });
 
   @override
@@ -177,6 +186,32 @@ class VscodeTitleBar extends StatelessWidget {
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
+                  if (onTogglePreview != null)
+                    Padding(
+                      padding: const EdgeInsets.only(right: 2),
+                      child: VscodeIconButton(
+                        icon: Icons.view_in_ar_outlined,
+                        tooltip: previewVisible ? '隐藏预览分区' : '显示预览分区',
+                        iconSize: 16,
+                        color: previewVisible
+                            ? p.link
+                            : alphaColor(p.titleBarFg, 0.7),
+                        hoverBg: alphaColor(Colors.white, 0.10),
+                        onTap: onTogglePreview,
+                      ),
+                    ),
+                  if (onToggleAi != null)
+                    Padding(
+                      padding: const EdgeInsets.only(right: 4),
+                      child: VscodeIconButton(
+                        icon: Icons.auto_awesome,
+                        tooltip: aiVisible ? '收起 AI 面板 (Ctrl+Shift+A)' : '展开 AI 面板 (Ctrl+Shift+A)',
+                        iconSize: 16,
+                        color: aiVisible ? p.link : alphaColor(p.titleBarFg, 0.7),
+                        hoverBg: alphaColor(Colors.white, 0.10),
+                        onTap: onToggleAi,
+                      ),
+                    ),
                   _WindowButton(
                     palette: p,
                     icon: Icons.minimize,

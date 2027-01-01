@@ -1,4 +1,6 @@
+import 'dart:io';
 import 'dart:math' as math;
+import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 
@@ -12,7 +14,7 @@ class EditorTab {
   String name;
   final String path;
   final String language;
-  final String content;
+  String content;
   bool dirty;
   final bool isWelcome;
 
@@ -54,6 +56,17 @@ class VscodeEditorArea extends StatelessWidget {
   final VoidCallback onCloneRepo;
   final VoidCallback onOpenPalette;
   final ValueChanged<String> onOpenRecent;
+  final TextEditingController? editingController;
+  final ValueChanged<String>? onContentChanged;
+  final void Function(int line, int column)? onCursorMoved;
+  final VoidCallback? onAiComplete;
+  final bool aiCompleting;
+  final String bgImagePath;
+  final double bgOpacity;
+  final double bgBlur;
+  final double editorFontSize;
+  final bool previewVisible;
+  final VoidCallback? onTogglePreview;
 
   const VscodeEditorArea({
     super.key,
@@ -70,6 +83,17 @@ class VscodeEditorArea extends StatelessWidget {
     required this.onCloneRepo,
     required this.onOpenPalette,
     required this.onOpenRecent,
+    this.editingController,
+    this.onContentChanged,
+    this.onCursorMoved,
+    this.onAiComplete,
+    this.aiCompleting = false,
+    this.bgImagePath = '',
+    this.bgOpacity = 0.55,
+    this.bgBlur = 0,
+    this.editorFontSize = 13,
+    this.previewVisible = false,
+    this.onTogglePreview,
   });
 
   EditorTab? get _activeTab {
@@ -83,41 +107,94 @@ class VscodeEditorArea extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = palette;
     final tab = _activeTab;
+    final hasBg = bgImagePath.trim().isNotEmpty &&
+        File(bgImagePath.trim()).existsSync();
+    final bodyBg = hasBg ? Colors.transparent : p.editorBg;
+
+    Widget body;
+    if (tab == null) {
+      body = _EmptyEditor(palette: p, backgroundColor: bodyBg);
+    } else if (tab.isWelcome) {
+      body = _WelcomePage(
+        palette: p,
+        backgroundColor: bodyBg,
+        onNewFile: onNewFile,
+        onOpenFile: onOpenFile,
+        onOpenFolder: onOpenFolder,
+        onCloneRepo: onCloneRepo,
+        onOpenPalette: onOpenPalette,
+        onOpenRecent: onOpenRecent,
+      );
+    } else if (tab.language == 'image') {
+      body = _ImagePreview(palette: p, tab: tab, backgroundColor: bodyBg);
+    } else {
+      body = _CodeEditor(
+        palette: p,
+        tab: tab,
+        controller: editingController,
+        fontSize: editorFontSize,
+        backgroundColor: bodyBg,
+        onChanged: onContentChanged,
+        onAiComplete: onAiComplete,
+        aiCompleting: aiCompleting,
+        onCursorMoved: onCursorMoved,
+      );
+    }
+
+    final column = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _TabBar(
+          palette: p,
+          tabs: tabs,
+          activeId: activeTabId,
+          onActivate: onActivate,
+          onClose: onClose,
+          previewVisible: previewVisible,
+          onTogglePreview: onTogglePreview,
+        ),
+        if (tab != null && !tab.isWelcome)
+          _Breadcrumb(
+            palette: p,
+            tab: tab,
+            onAiComplete: tab.language == 'image' ? null : onAiComplete,
+            aiCompleting: aiCompleting,
+          ),
+        Expanded(child: body),
+      ],
+    );
+
+    if (!hasBg) {
+      return Container(color: p.editorBg, child: column);
+    }
     return Container(
       color: p.editorBg,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
+      child: Stack(
+        fit: StackFit.expand,
         children: [
-          _TabBar(
-            palette: p,
-            tabs: tabs,
-            activeId: activeTabId,
-            onActivate: onActivate,
-            onClose: onClose,
+          Positioned.fill(
+            child: ClipRect(
+              child: ImageFiltered(
+                imageFilter: ui.ImageFilter.blur(
+                  sigmaX: bgBlur,
+                  sigmaY: bgBlur,
+                ),
+                child: Opacity(
+                  opacity: bgOpacity.clamp(0.0, 1.0),
+                  child: Image.file(
+                    File(bgImagePath.trim()),
+                    fit: BoxFit.cover,
+                    errorBuilder: (_, __, ___) => const SizedBox.shrink(),
+                  ),
+                ),
+              ),
+            ),
           ),
-          if (tab != null && !tab.isWelcome) _Breadcrumb(palette: p, tab: tab),
-          Expanded(
-            child: tab == null
-                ? _EmptyEditor(palette: p)
-                : tab.isWelcome
-                    ? _WelcomePage(
-                        palette: p,
-                        onNewFile: onNewFile,
-                        onOpenFile: onOpenFile,
-                        onOpenFolder: onOpenFolder,
-                        onCloneRepo: onCloneRepo,
-                        onOpenPalette: onOpenPalette,
-                        onOpenRecent: onOpenRecent,
-                      )
-                    : tab.language == 'image'
-                        ? _ImagePreview(palette: p, tab: tab)
-                        : _CodeEditor(
-                            palette: p,
-                            tab: tab,
-                            cursorLine: cursorLine,
-                            onCursorLine: onCursorLine,
-                          ),
+          // 深色/浅色遮罩，保证代码与文字可读
+          Positioned.fill(
+            child: Container(color: alphaColor(p.editorBg, 0.58)),
           ),
+          column,
         ],
       ),
     );
@@ -130,6 +207,8 @@ class _TabBar extends StatelessWidget {
   final String? activeId;
   final ValueChanged<String> onActivate;
   final ValueChanged<String> onClose;
+  final bool previewVisible;
+  final VoidCallback? onTogglePreview;
 
   const _TabBar({
     required this.palette,
@@ -137,6 +216,8 @@ class _TabBar extends StatelessWidget {
     required this.activeId,
     required this.onActivate,
     required this.onClose,
+    this.previewVisible = false,
+    this.onTogglePreview,
   });
 
   @override
@@ -173,6 +254,16 @@ class _TabBar extends StatelessWidget {
             padding: const EdgeInsets.only(right: 4),
             child: Row(
               children: [
+                VscodeIconButton(
+                  icon: Icons.view_in_ar_outlined,
+                  tooltip: previewVisible ? '隐藏预览分区' : '显示 3D / 管线预览分区',
+                  iconSize: 16,
+                  color: previewVisible
+                      ? p.link
+                      : alphaColor(p.titleBarFg, 0.75),
+                  hoverBg: alphaColor(Colors.white, 0.08),
+                  onTap: onTogglePreview,
+                ),
                 VscodeIconButton(
                   icon: Icons.vertical_split,
                   tooltip: '拆分编辑器',
@@ -313,7 +404,14 @@ class _EditorTabViewState extends State<_EditorTabView> {
 class _Breadcrumb extends StatelessWidget {
   final VSCodePalette palette;
   final EditorTab tab;
-  const _Breadcrumb({required this.palette, required this.tab});
+  final VoidCallback? onAiComplete;
+  final bool aiCompleting;
+  const _Breadcrumb({
+    required this.palette,
+    required this.tab,
+    this.onAiComplete,
+    this.aiCompleting = false,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -348,6 +446,40 @@ class _Breadcrumb extends StatelessWidget {
               ),
             ),
           ),
+          const Spacer(),
+          if (onAiComplete != null)
+            Tooltip(
+              message: 'AI 补全代码 (Ctrl+Space)',
+              child: InkWell(
+                onTap: aiCompleting ? null : onAiComplete,
+                borderRadius: BorderRadius.circular(4),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (aiCompleting)
+                        SizedBox(
+                          width: 12,
+                          height: 12,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 1.5,
+                            color: p.link,
+                          ),
+                        )
+                      else
+                        Icon(Icons.auto_awesome, size: 14, color: p.link),
+                      const SizedBox(width: 4),
+                      Text(
+                        aiCompleting ? '补全中…' : 'AI 补全',
+                        style: TextStyle(fontSize: 11.5, color: p.link),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          const SizedBox(width: 8),
         ],
       ),
     );
@@ -356,13 +488,14 @@ class _Breadcrumb extends StatelessWidget {
 
 class _EmptyEditor extends StatelessWidget {
   final VSCodePalette palette;
-  const _EmptyEditor({required this.palette});
+  final Color? backgroundColor;
+  const _EmptyEditor({required this.palette, this.backgroundColor});
 
   @override
   Widget build(BuildContext context) {
     final p = palette;
     return Container(
-      color: p.editorBg,
+      color: backgroundColor ?? p.editorBg,
       alignment: Alignment.center,
       child: Column(
         mainAxisSize: MainAxisSize.min,
@@ -387,13 +520,14 @@ class _EmptyEditor extends StatelessWidget {
 class _ImagePreview extends StatelessWidget {
   final VSCodePalette palette;
   final EditorTab tab;
-  const _ImagePreview({required this.palette, required this.tab});
+  final Color? backgroundColor;
+  const _ImagePreview({required this.palette, required this.tab, this.backgroundColor});
 
   @override
   Widget build(BuildContext context) {
     final p = palette;
     return Container(
-      color: p.editorBg,
+      color: backgroundColor ?? p.editorBg,
       alignment: Alignment.center,
       child: Column(
         mainAxisSize: MainAxisSize.min,
@@ -423,6 +557,7 @@ class _ImagePreview extends StatelessWidget {
 // ============================ 欢迎页 ============================
 class _WelcomePage extends StatelessWidget {
   final VSCodePalette palette;
+  final Color? backgroundColor;
   final VoidCallback onNewFile;
   final VoidCallback onOpenFile;
   final VoidCallback onOpenFolder;
@@ -432,6 +567,7 @@ class _WelcomePage extends StatelessWidget {
 
   const _WelcomePage({
     required this.palette,
+    this.backgroundColor,
     required this.onNewFile,
     required this.onOpenFile,
     required this.onOpenFolder,
@@ -444,7 +580,7 @@ class _WelcomePage extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = palette;
     return Container(
-      color: p.editorBg,
+      color: backgroundColor ?? p.editorBg,
       child: SingleChildScrollView(
         padding: const EdgeInsets.fromLTRB(44, 34, 44, 28),
         child: Center(
@@ -609,9 +745,9 @@ class _WelcomePage extends StatelessWidget {
         _WalkthroughCard(
           palette: p,
           icon: Icons.psychology_outlined,
-          title: 'AI 编程助手（即将推出）',
-          description: '后续版本将接入本地模型对话、代码补全与重构能力。',
-          steps: '敬请期待',
+          title: 'AI 编程助手',
+          description: '右侧常驻 AI 面板，支持本地无限上下文、流式对话与代码补全。',
+          steps: '已就绪',
         ),
       ],
     );
@@ -636,7 +772,7 @@ class _WelcomePage extends StatelessWidget {
         ),
         const Spacer(),
         Text(
-          '基于 darling-ai 重构',
+          '本地优先 · AI 驱动',
           style: TextStyle(fontSize: 12, color: alphaColor(p.editorFg, 0.42)),
         ),
       ],
@@ -888,17 +1024,72 @@ class _WalkthroughCardState extends State<_WalkthroughCard> {
 }
 
 // ============================ 代码编辑器 ============================
+/// 支持语法高亮的可编辑控制器（使用 TextField 原生编辑能力）。
+class CodeEditingController extends TextEditingController {
+  VSCodePalette palette;
+  String language;
+  double fontSize;
+
+  CodeEditingController({
+    super.text,
+    required this.palette,
+    required this.language,
+    this.fontSize = 13,
+  });
+
+  void updateStyle({
+    required VSCodePalette palette,
+    required String language,
+    required double fontSize,
+  }) {
+    if (this.palette == palette &&
+        this.language == language &&
+        this.fontSize == fontSize) {
+      return;
+    }
+    this.palette = palette;
+    this.language = language;
+    this.fontSize = fontSize;
+    notifyListeners();
+  }
+
+  @override
+  TextSpan buildTextSpan({
+    required BuildContext context,
+    TextStyle? style,
+    required bool withComposing,
+  }) {
+    final spans = <InlineSpan>[];
+    final lines = text.split('\n');
+    for (var i = 0; i < lines.length; i++) {
+      spans.addAll(highlightCodeLine(lines[i], language, palette));
+      if (i != lines.length - 1) spans.add(const TextSpan(text: '\n'));
+    }
+    return TextSpan(style: style, children: spans);
+  }
+}
+
 class _CodeEditor extends StatefulWidget {
   final VSCodePalette palette;
   final EditorTab tab;
-  final int cursorLine;
-  final ValueChanged<int> onCursorLine;
+  final TextEditingController? controller;
+  final double fontSize;
+  final Color? backgroundColor;
+  final ValueChanged<String>? onChanged;
+  final VoidCallback? onAiComplete;
+  final bool aiCompleting;
+  final void Function(int line, int column)? onCursorMoved;
 
   const _CodeEditor({
     required this.palette,
     required this.tab,
-    required this.cursorLine,
-    required this.onCursorLine,
+    this.controller,
+    this.fontSize = 13,
+    this.backgroundColor,
+    this.onChanged,
+    this.onAiComplete,
+    this.aiCompleting = false,
+    this.onCursorMoved,
   });
 
   @override
@@ -906,116 +1097,175 @@ class _CodeEditor extends StatefulWidget {
 }
 
 class _CodeEditorState extends State<_CodeEditor> {
-  final ScrollController _vertical = ScrollController();
+  final ScrollController _scroll = ScrollController();
+  final ScrollController _gutterScroll = ScrollController();
+  late CodeEditingController _localController;
+  bool _ownsController = false;
+
+  CodeEditingController get _controller => _localController;
+
+  @override
+  void initState() {
+    super.initState();
+    _bindController();
+    _scroll.addListener(_syncGutter);
+  }
+
+  void _bindController() {
+    if (widget.controller is CodeEditingController) {
+      _localController = widget.controller as CodeEditingController;
+      _ownsController = false;
+    } else {
+      _localController = CodeEditingController(
+        text: widget.tab.content,
+        palette: widget.palette,
+        language: widget.tab.language,
+        fontSize: widget.fontSize,
+      );
+      _ownsController = true;
+    }
+    _localController.updateStyle(
+      palette: widget.palette,
+      language: widget.tab.language,
+      fontSize: widget.fontSize,
+    );
+    _localController.addListener(_onCursorChanged);
+  }
+
+  @override
+  void didUpdateWidget(covariant _CodeEditor oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.controller != widget.controller ||
+        oldWidget.tab.id != widget.tab.id) {
+      _localController.removeListener(_onCursorChanged);
+      if (_ownsController) _localController.dispose();
+      _bindController();
+    } else {
+      _localController.updateStyle(
+        palette: widget.palette,
+        language: widget.tab.language,
+        fontSize: widget.fontSize,
+      );
+    }
+  }
 
   @override
   void dispose() {
-    _vertical.dispose();
+    _scroll.removeListener(_syncGutter);
+    _localController.removeListener(_onCursorChanged);
+    if (_ownsController) _localController.dispose();
+    _scroll.dispose();
+    _gutterScroll.dispose();
     super.dispose();
+  }
+
+  void _syncGutter() {
+    if (!_gutterScroll.hasClients || !_scroll.hasClients) return;
+    final target = _scroll.offset.clamp(
+      0.0,
+      _gutterScroll.position.maxScrollExtent,
+    );
+    if ((_gutterScroll.offset - target).abs() > 0.5) {
+      _gutterScroll.jumpTo(target);
+    }
+  }
+
+  void _onCursorChanged() {
+    final sel = _controller.selection;
+    if (!sel.isValid) return;
+    final text = _controller.text;
+    final offset = sel.baseOffset.clamp(0, text.length);
+    final before = text.substring(0, offset);
+    final line = '\n'.allMatches(before).length + 1;
+    final lastNl = before.lastIndexOf('\n');
+    final col = offset - (lastNl + 1) + 1;
+    widget.onCursorMoved?.call(line, col);
   }
 
   @override
   Widget build(BuildContext context) {
     final p = widget.palette;
-    final tab = widget.tab;
-    final lines = tab.content.split('\n');
-    final cursor = widget.cursorLine.clamp(0, math.max(0, lines.length - 1));
-    final baseStyle = monoStyle(size: 13, color: p.editorFg);
+    final text = _controller.text;
+    final lines = text.split('\n');
+    final lineHeight = widget.fontSize * 1.55;
+    final bg = widget.backgroundColor ?? p.editorBg;
 
     return Container(
-      color: p.editorBg,
+      color: bg,
       child: LayoutBuilder(
         builder: (context, constraints) {
           final showMinimap = constraints.maxWidth >= 720;
-          final body = Row(
+          return Row(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Expanded(
-                child: SingleChildScrollView(
-                  controller: _vertical,
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      // 行号栏
-                      Container(
-                        width: 58,
-                        decoration: BoxDecoration(
-                          border: Border(
-                            right: BorderSide(color: p.gutterBorder),
-                          ),
-                        ),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            const SizedBox(height: 5),
-                            for (var i = 0; i < lines.length; i++)
-                              Container(
-                                height: 20,
-                                padding: const EdgeInsets.only(right: 14),
-                                alignment: Alignment.centerRight,
-                                child: Text(
-                                  '${i + 1}',
-                                  style: monoStyle(
-                                    size: 12.5,
-                                    color: i == cursor
-                                        ? p.lineNumberActiveFg
-                                        : p.lineNumberFg,
-                                    height: 1.0,
-                                  ),
+              // 行号栏（随编辑器滚动同步）
+              Container(
+                width: 58,
+                decoration: BoxDecoration(
+                  border: Border(right: BorderSide(color: p.gutterBorder)),
+                ),
+                child: ClipRect(
+                  child: SingleChildScrollView(
+                    controller: _gutterScroll,
+                    physics: const NeverScrollableScrollPhysics(),
+                    child: Padding(
+                      padding: const EdgeInsets.only(top: 5, bottom: 24),
+                      child: Column(
+                        children: [
+                          for (var i = 0; i < lines.length; i++)
+                            Container(
+                              height: lineHeight,
+                              padding: const EdgeInsets.only(right: 12),
+                              alignment: Alignment.centerRight,
+                              child: Text(
+                                '${i + 1}',
+                                style: monoStyle(
+                                  size: math.max(10.5, widget.fontSize - 0.5),
+                                  color: p.lineNumberFg,
+                                  height: 1.0,
                                 ),
                               ),
-                          ],
-                        ),
+                            ),
+                        ],
                       ),
-                      // 代码内容
-                      Expanded(
-                        child: LayoutBuilder(
-                          builder: (context, codeConstraints) {
-                            return SingleChildScrollView(
-                              scrollDirection: Axis.horizontal,
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  const SizedBox(height: 5),
-                                  for (var i = 0; i < lines.length; i++)
-                                    GestureDetector(
-                                      behavior: HitTestBehavior.opaque,
-                                      onTap: () => widget.onCursorLine(i),
-                                      child: Container(
-                                        height: 20,
-                                        constraints: BoxConstraints(
-                                          minWidth: codeConstraints.maxWidth,
-                                        ),
-                                        padding: const EdgeInsets.only(right: 32),
-                                        color: i == cursor
-                                            ? p.editorLineHighlight
-                                            : Colors.transparent,
-                                        child: RichText(
-                                          maxLines: 1,
-                                          overflow: TextOverflow.clip,
-                                          text: TextSpan(
-                                            style: baseStyle,
-                                            children: highlightCodeLine(
-                                                lines[i], tab.language, p),
-                                          ),
-                                        ),
-                                      ),
-                                    ),
-                                ],
-                              ),
-                            );
-                          },
-                        ),
-                      ),
-                    ],
+                    ),
                   ),
+                ),
+              ),
+              // 可编辑代码区
+              Expanded(
+                child: TextField(
+                  controller: _controller,
+                  scrollController: _scroll,
+                  maxLines: null,
+                  expands: true,
+                  textAlignVertical: TextAlignVertical.top,
+                  keyboardType: TextInputType.multiline,
+                  style: monoStyle(
+                    size: widget.fontSize,
+                    color: p.editorFg,
+                    height: 1.55,
+                  ),
+                  cursorColor: p.editorFg,
+                  cursorWidth: 1.4,
+                  decoration: InputDecoration(
+                    isDense: true,
+                    border: InputBorder.none,
+                    contentPadding: const EdgeInsets.fromLTRB(8, 5, 30, 24),
+                    hintText: '在此输入代码…',
+                    hintStyle: TextStyle(
+                      fontSize: widget.fontSize,
+                      color: alphaColor(p.editorFg, 0.28),
+                    ),
+                  ),
+                  onChanged: widget.onChanged,
+                  onTap: _onCursorChanged,
                 ),
               ),
               if (showMinimap)
                 Container(
-                  width: 76,
+                  width: 70,
                   decoration: BoxDecoration(
-                    color: p.editorBg,
                     border: Border(
                       left: BorderSide(color: alphaColor(p.editorFg, 0.05)),
                     ),
@@ -1024,13 +1274,12 @@ class _CodeEditorState extends State<_CodeEditor> {
                     painter: _MinimapPainter(
                       lines: lines,
                       palette: p,
-                      language: tab.language,
+                      language: widget.tab.language,
                     ),
                   ),
                 ),
             ],
           );
-          return body;
         },
       ),
     );

@@ -1,53 +1,113 @@
 # DZT Code
 
-面向本地 AI 编程的桌面工作台，基于 [darling-ai](https://github.com/DarlingZeroTwo-Cloud/Darling-ai) 重构而来。
-UI 全面仿照 **VS Code**（Dark+ / Light+），当前版本先完成界面层重构，AI 能力将在后续版本接入。
+**以 AI 为核心的本地编程工作台**，基于 [darling-ai](https://github.com/DarlingZeroTwo-Cloud/Darling-ai) 重构而来。
+界面保持 VS Code 的熟悉感，但把 AI 放在右侧常驻分区，并围绕 AI 补齐了上下文、代码补全与 3D 预览管线。
 
-![编辑器（Dark+）](docs/screenshots/editor-dark.png)
+![AI 工作台](docs/screenshots/ai-workspace.png)
 
-## 已完成的界面能力
+## 核心特性
 
-- **标题栏与菜单栏**：DZT Code 图标、文件 / 编辑 / 选择 / 查看 / 转到 / 运行 / 终端 / 帮助菜单、窗口控制按钮
-- **活动栏与侧边栏**：资源管理器（文件树 / 打开的编辑器）、搜索（支持结果分组与高亮）、源代码管理（更改列表与提交）、运行和调试、扩展市场，侧边栏可拖拽调宽
-- **编辑器区域**：标签页（可开关）、面包屑、行号、Dart / JSON / YAML / Python / Markdown 语法高亮、当前行高亮、代码缩略图（Minimap）、图片预览
-- **欢迎页**：开始操作、最近项目、走查卡片
-- **底部面板**：问题、输出、调试控制台、终端（可拖拽调高 / 最大化 / 关闭）
-- **状态栏**：分支、同步、错误/警告计数、行/列、缩进、编码、行尾、语言模式、通知
-- **命令面板**：`Ctrl+Shift+P` 搜索并执行命令，`Ctrl+P` 快速打开文件，`Ctrl+B` 切换侧边栏，`Ctrl+J` 切换面板，`` Ctrl+` `` 打开终端
-- **主题**：内置 VS Code Dark+ 与 Light+，可在命令面板中执行「首选项: 颜色主题」切换
-- **应用图标**：全新的深蓝代码风格 DZT Code 图标（`assets/icon/icon.png`、`app.ico`、Windows runner 图标）
+### 右侧常驻 AI 分区
+- 流式对话（SSE），实时显示 token；支持多会话与本地历史
+- 会话进行中继续输入会自动进入**队列**，当前回复不会被打断，上一条结束后自动继续
+- 显式停止按钮才会停止当前生成，并保留已生成的部分内容
+- 回复中的代码块可直接「应用到编辑器」，JSON 管线块可直接「应用到管线」
+- 系统提示词默认「完全服从用户指令」模式，可在设置中自定义
 
-![浅色主题](docs/screenshots/editor-light.png)
-![命令面板](docs/screenshots/command-palette.png)
+### 本地无限上下文（我们自己的上下文）
+- 所有对话实时追加写入 `~/.dzt_code/contexts/<会话ID>.jsonl`（追加式 JSONL，**不压缩、不截断、不设上限**）
+- 用户消息发送即落盘；AI 回复完成后立即落盘，停止/异常时也会保存已生成部分
+- 每次运行 AI 前读取该会话**全部**本地上下文，按时间戳升序排列（更早的在前、更晚的在后）并完整发送，不依赖提供商原本的 256K / 1M 窗口配置
+- 设置 → 本地上下文 可查看存储路径、消息数、占用空间并清空
+
+### 模型服务（多提供商）
+- 支持任意 OpenAI 兼容接口（`/chat/completions`、`/models`）
+- 内置快速模板：OpenAI / DeepSeek / 智谱 BigModel / 通义千问 / 硅基流动 / Ollama 本地
+- 提供商的新建、编辑、删除、设为当前；拉取模型列表、测试连接
+- 配置保存在 `~/.dzt_code/config.json`
+
+### 个性化
+- Dark+ / Light+ 主题切换
+- 7 种强调色、编辑器字体大小调节
+- 背景图片（路径或文件选择器），背景不透明度、模糊度实时调节，作用于编辑器区域
+
+### 3D / VRM 预览与 AI 管线
+- 编辑器右侧独立预览分区，可与代码并排查看
+- 支持内置机器人 / 立方体 / 球体，以及本地 `.vrm` / `.glb` / `.gltf`（GLB 二进制与 JSON 形式）
+- 拖拽旋转、滚轮缩放、双击重置、自动旋转、线框、叠色、背景色
+- **预览管线 JSON** 可在「管线」标签或设置中直接编辑；AI 回复中的管线 JSON 块可一键「应用到管线」
+- 预览标题栏的 ✨ 按钮可让 AI 根据当前管线继续修改
+
+### 代码编辑与 AI 补全
+- 可编辑代码编辑器：行号、语法高亮（Dart / JSON / YAML / Python / Markdown）、Minimap
+- `Ctrl+Space` 或面包屑上的「AI 补全」：把光标前后代码发给 AI，只插入补全内容
+- AI 回复中的代码块「应用到编辑器」：覆盖当前文件或生成新文件
+- 编辑内容持久化到 `~/.dzt_code/edits.json`
+
+### 工作台
+- 标题栏 / 菜单栏、活动栏、资源管理器、搜索、源代码管理、运行与调试、扩展
+- 命令面板 `Ctrl+Shift+P`、快速打开 `Ctrl+P`、全局快捷键
+- 底部面板：问题 / 输出 / 调试控制台 / 终端（默认收起）
+- 状态栏：行列、编码、语言模式等
+
+![AI 生成并应用 3D 管线](docs/screenshots/ai-pipeline.png)
+![背景图片与浅色主题](docs/screenshots/background-light.png)
+![AI 代码补全](docs/screenshots/ai-code-completion.png)
+
+## 设置界面
+
+| 模型服务 | 个性化 |
+|---|---|
+| ![设置-模型服务](docs/screenshots/settings-providers.png) | ![设置-个性化](docs/screenshots/settings-personalization.png) |
+
+![设置-本地上下文](docs/screenshots/settings-local-context.png)
+
+## 快捷操作
+
+| 快捷键 | 功能 |
+|---|---|
+| `Ctrl+Shift+P` | 命令面板 |
+| `Ctrl+P` | 快速打开文件 |
+| `Ctrl+Shift+A` | 展开/收起右侧 AI 面板 |
+| `Ctrl+Space` | AI 补全当前代码 |
+| `Ctrl+Shift+E / F / G / D / X` | 资源管理器 / 搜索 / 源代码管理 / 运行 / 扩展 |
+| `Ctrl+B` / `Ctrl+J` / `` Ctrl+` `` | 侧边栏 / 面板 / 终端 |
 
 ## 目录结构
 
 ```
-app/                     Flutter 发布工程（含 Windows runner）
-  lib/main.dart          应用入口与主题
-  lib/vscode/            VS Code 风格界面（shell / 编辑器 / 侧边栏 / 面板 / 标题栏 / 主题 / 高亮）
-  assets/icon.png        应用图标资源
-  test/                  Widget 测试
-app_src/                 Flutter 源码（与 app/lib 同步，供 CI 打包使用）
-backend/                 Python 核心（bridge_server.py 等，AI 部分后续接入）
-assets/icon/             应用图标（design source）
-legacy_ui/               重构前的旧版 UI 代码（归档保留）
-docs/screenshots/        界面截图
+app/
+  lib/main.dart              应用入口（加载本地配置、主题与主界面）
+  lib/ai/                    本地 AI 核心
+    ai_models.dart           提供商 / 消息 / 管线 / 会话模型
+    ai_store.dart            JSONL 上下文、配置、编辑持久化
+    ai_client.dart           OpenAI 兼容流式/非流式客户端
+    ai_controller.dart       队列、不中断流式、上下文装配、补全、设置状态
+    ai_panel.dart            右侧 AI 面板
+    settings_dialog.dart     设置弹窗（提供商/个性化/行为/上下文/管线）
+  lib/preview/               3D 预览
+    model_loader.dart        VRM/GLB/GLTF 解析与内置模型
+    model_painter.dart       软件光照渲染（drawVertices）
+    preview_pane.dart        预览分区与管线编辑
+  lib/vscode/                工作台界面（标题栏、侧边栏、编辑器、面板、状态栏）
+  test/                      Widget / 存储 / 模型解析测试
+app_src/                     与 app/lib 同步的源码（供 CI 打包）
+assets/icon/                 应用图标
+docs/screenshots/            界面截图
+legacy_ui/                   重构前的旧版 UI（归档）
 ```
 
-## 后续计划
-
-- 接入 AI 对话、代码补全与重构（DZT AI）
-- 接入真实工作区文件读写（打开文件夹 / 保存 / 编辑）
-- 接入内置终端与任务运行、调试器
-- 完善插件系统
-
-## 从源码运行
+## 运行
 
 ```bash
 cd app
 flutter pub get
-flutter run -d windows
+flutter run -d windows   # 需 Flutter 3.24+ / Dart 3.5+
 ```
 
-> 当前为界面预览版本：AI 对话与后端桥接尚未接入，界面可独立离线运行。
+## 说明与限制
+
+- AI 接口直接由客户端调用 OpenAI 兼容服务，不依赖 Python 后端即可对话与补全
+- 当前 `.vrm` / `.glb` / `.gltf` 以几何网格（绑定姿态）渲染，暂未还原蒙皮动画、形态键与贴图
+- 工作区文件树仍为演示数据源，编辑内容保存在本地 `edits.json`；接入真实文件系统后即可读写磁盘
+- 终端 / 调试 / 源代码管理为界面与流程占位，后续版本接入真实进程
