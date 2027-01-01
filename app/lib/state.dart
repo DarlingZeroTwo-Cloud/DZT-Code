@@ -5,7 +5,6 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 
 import 'bridge.dart';
-import 'dialogs/model_picker.dart';
 
 /// 渲染消息种类
 enum MsgKind { user, ai, tool, error, think }
@@ -57,14 +56,15 @@ class AppState extends ChangeNotifier {
     final m = settings['theme_mode'];
     if (m == 'light') return ThemeMode.light;
     if (m == 'dark') return ThemeMode.dark;
-    return ThemeMode.system;
+    // 新界面默认使用 VS Code Dark+ 深色主题
+    return ThemeMode.dark;
   }
 
   /// UI 模式：compact=精简（当前样式），classic=经典（Zed 风格侧边栏 + 独立窗口）
   String get uiMode => (settings['ui_mode'] ?? 'compact').toString();
 
   /// 当前应用版本号
-  String get appVersion => '4.1.9';
+  String get appVersion => '1.0.0';
 
   // ---------------- 4.0 云端账号 ----------------
   // 双地址：先 https，握手失败自动切 http
@@ -492,24 +492,6 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// 模型切换弹窗（斜杠命令 /model 用）
-  Future<void> switchModelDialog(BuildContext context) async {
-    await showDialog(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('切换模型'),
-        content: SizedBox(
-          width: 420,
-          height: 430,
-          child: ModelPickerPanel(state: this, onClose: () => Navigator.pop(ctx)),
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('关闭')),
-        ],
-      ),
-    );
-  }
-
   /// 导出当前对话为文件。format: 'md' / 'json' / 'html'。
   /// 返回成功时的文件路径，失败返回 null（错误信息通过抛异常由调用方捕获）。
   Future<String?> exportConversation({String format = 'md'}) async {
@@ -851,7 +833,11 @@ class AppState extends ChangeNotifier {
 
   Future<void> setThemeMode(String mode) async {
     settings['theme_mode'] = mode;
-    await saveSettings();
+    // 立即刷新界面，离线/后端未启动时也能切换主题
+    notifyListeners();
+    try {
+      await saveSettings();
+    } catch (_) {}
     notifyListeners();
   }
 

@@ -1,38 +1,53 @@
-# darling-ai
+# DZT Code
 
-本地 AI 工作台：Flutter GUI（Material 3）+ Python 核心（本地 HTTP 服务）。
-多供应商对话、插件系统、命令执行工作区、本地模型运行时，支持 Windows 与 Linux。
+面向本地 AI 编程的桌面工作台，基于 [darling-ai](https://github.com/DarlingZeroTwo-Cloud/Darling-ai) 重构而来。
+UI 全面仿照 **VS Code**（Dark+ / Light+），当前版本先完成界面层重构，AI 能力将在后续版本接入。
 
-## 特性
+![编辑器（Dark+）](docs/screenshots/editor-dark.png)
 
-- **双 UI 模式**：精简（opencode 风格居中输入框）/ 经典（Zed 风格侧边栏，抽屉式可收起）
-- **多模型共用一个对话**：所有模型共享同一会话，可随时切换模型，记忆按对话保存
-- **多供应商**：内置 OpenAI / Anthropic / 智谱等预设，支持自定义供应商（API 地址 + Key）
-- **插件系统**：`plugins/*.json` 声明式插件，AI 可调用，也支持 AI 自写插件（写好自动加载）
-  - 内置：联网搜索（Bing）、插件工坊（AI 写插件）
-- **本地模型**：内置轻量本地 AI 框架，模型市场可下载 GGUF 模型接入对话（可选 GPU 加速）
-- **安全模式**：完全访问 / 按需访问（每次操作前确认）
-- **外观**：跟随系统深浅色，可自定义背景图片与不透明度
+## 已完成的界面能力
+
+- **标题栏与菜单栏**：DZT Code 图标、文件 / 编辑 / 选择 / 查看 / 转到 / 运行 / 终端 / 帮助菜单、窗口控制按钮
+- **活动栏与侧边栏**：资源管理器（文件树 / 打开的编辑器）、搜索（支持结果分组与高亮）、源代码管理（更改列表与提交）、运行和调试、扩展市场，侧边栏可拖拽调宽
+- **编辑器区域**：标签页（可开关）、面包屑、行号、Dart / JSON / YAML / Python / Markdown 语法高亮、当前行高亮、代码缩略图（Minimap）、图片预览
+- **欢迎页**：开始操作、最近项目、走查卡片
+- **底部面板**：问题、输出、调试控制台、终端（可拖拽调高 / 最大化 / 关闭）
+- **状态栏**：分支、同步、错误/警告计数、行/列、缩进、编码、行尾、语言模式、通知
+- **命令面板**：`Ctrl+Shift+P` 搜索并执行命令，`Ctrl+P` 快速打开文件，`Ctrl+B` 切换侧边栏，`Ctrl+J` 切换面板，`` Ctrl+` `` 打开终端
+- **主题**：内置 VS Code Dark+ 与 Light+，可在命令面板中执行「首选项: 颜色主题」切换
+- **应用图标**：全新的深蓝代码风格 DZT Code 图标（`assets/icon/icon.png`、`app.ico`、Windows runner 图标）
+
+![浅色主题](docs/screenshots/editor-light.png)
+![命令面板](docs/screenshots/command-palette.png)
 
 ## 目录结构
 
 ```
-app_src/                 Flutter 源码（lib/ + pubspec.yaml）
-app/                     Flutter 发布工程（build 用）
-backend/                 Python 核心（bridge_server.py 等，PyInstaller 打包）
-  plugins/               内置插件 JSON
-build/                   构建脚本（Windows Inno / Linux tar+deb）
-assets/icon/             图标
+app/                     Flutter 发布工程（含 Windows runner）
+  lib/main.dart          应用入口与主题
+  lib/vscode/            VS Code 风格界面（shell / 编辑器 / 侧边栏 / 面板 / 标题栏 / 主题 / 高亮）
+  assets/icon.png        应用图标资源
+  test/                  Widget 测试
+app_src/                 Flutter 源码（与 app/lib 同步，供 CI 打包使用）
+backend/                 Python 核心（bridge_server.py 等，AI 部分后续接入）
+assets/icon/             应用图标（design source）
+legacy_ui/               重构前的旧版 UI 代码（归档保留）
+docs/screenshots/        界面截图
 ```
 
-## 运行
+## 后续计划
 
-- Windows：安装 `darling-ai-2.0.0-setup.exe`，或解压免安装版后运行 `darling_ai.exe`
-- Linux：安装 `darling-ai_2.0.0_amd64.deb`，或解压 `darling-ai-2.0.0-linux-x64.tar.gz` 后运行 `./run.sh`
+- 接入 AI 对话、代码补全与重构（DZT AI）
+- 接入真实工作区文件读写（打开文件夹 / 保存 / 编辑）
+- 接入内置终端与任务运行、调试器
+- 完善插件系统
 
-GUI 启动后会自动拉起本地后端（`127.0.0.1:19730`）。
+## 从源码运行
 
-## 从源码构建
+```bash
+cd app
+flutter pub get
+flutter run -d windows
+```
 
-- Windows：`build/build_windows_v2.py`（需 Flutter SDK 与 Inno Setup）
-- Linux：WSL/Ubuntu 下 `flutter build linux --release` + PyInstaller 打 backend，参考 `build/pack_linux_v2.sh`
+> 当前为界面预览版本：AI 对话与后端桥接尚未接入，界面可独立离线运行。

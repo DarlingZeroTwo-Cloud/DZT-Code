@@ -90,12 +90,12 @@ BEGIN
         BLOCK "040904e4"
         BEGIN
             VALUE "CompanyName", "com.example" "\0"
-            VALUE "FileDescription", "darling_ai" "\0"
+            VALUE "FileDescription", "DZT Code" "\0"
             VALUE "FileVersion", VERSION_AS_STRING "\0"
-            VALUE "InternalName", "darling_ai" "\0"
-            VALUE "LegalCopyright", "Copyright (C) 2026 com.example. All rights reserved." "\0"
-            VALUE "OriginalFilename", "darling_ai.exe" "\0"
-            VALUE "ProductName", "darling_ai" "\0"
+            VALUE "InternalName", "dzt_code" "\0"
+            VALUE "LegalCopyright", "Copyright (C) 2026 DZT Code. All rights reserved." "\0"
+            VALUE "OriginalFilename", "dzt_code.exe" "\0"
+            VALUE "ProductName", "DZT Code" "\0"
             VALUE "ProductVersion", VERSION_AS_STRING "\0"
         END
     END

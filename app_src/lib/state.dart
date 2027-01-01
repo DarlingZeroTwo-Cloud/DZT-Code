@@ -5,7 +5,6 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 
 import 'bridge.dart';
-import 'dialogs/model_picker.dart';
 
 /// 渲染消息种类
 enum MsgKind { user, ai, tool, error, think }
@@ -57,14 +56,15 @@ class AppState extends ChangeNotifier {
     final m = settings['theme_mode'];
     if (m == 'light') return ThemeMode.light;
     if (m == 'dark') return ThemeMode.dark;
-    return ThemeMode.system;
+    // 新界面默认使用 VS Code Dark+ 深色主题
+    return ThemeMode.dark;
   }
 
   /// UI 模式：compact=精简（当前样式），classic=经典（Zed 风格侧边栏 + 独立窗口）
   String get uiMode => (settings['ui_mode'] ?? 'compact').toString();
 
   /// 当前应用版本号
-  String get appVersion => '5.0.0';
+  String get appVersion => '1.0.0';
 
   // ---------------- 4.0 云端账号 ----------------
   // 双地址：先 https，握手失败自动切 http
@@ -102,22 +102,30 @@ class AppState extends ChangeNotifier {
       if (p['id'] == pid) { existing = Map<String, dynamic>.from(p); break; }
     }
     if (existing != null) {
-      // 官方 provider 由账号自动管理：不保存登录 Token 到 api_key，避免用户误改
-      existing['api_key'] = '';
-      existing['official'] = true;
+      existing['api_key'] = token;
     } else {
       providers.add({
         'id': pid,
         'name': '02 官方',
         'base_url': '${kCloudBases.first}/v1',
-        'api_key': '',
+        'api_key': token,
         'full_endpoint': false,
-        'official': true,
       });
     }
-    // 官方模型由云端 /api/models 提供（登录后 refreshCloud 自动拉取并选中），
-    // 不再写入本地模型列表，避免与“官方免费模型”区块重复显示
+    // 自动添加 02 模型
+    const mid = 'darling-official-02';
+    var hasModel = false;
+    for (final m in models) { if (m['id'] == mid) { hasModel = true; break; } }
+    if (!hasModel) {
+      models.add({
+        'id': mid,
+        'provider_id': pid,
+        'name': '02',
+        'display': '02 官方 - 02',
+      });
+    }
     await saveProvidersModels();
+    setModel(mid);
     notifyListeners();
   }
 
@@ -284,18 +292,6 @@ class AppState extends ChangeNotifier {
     for (final m in models) {
       if (m['id'] == id) return m as Map<String, dynamic>;
     }
-    // 云端官方模型（/api/models 拉取，id 为 slug）也纳入解析，
-    // 否则登录后选中云端模型时 model() 返回 null，发送会被误拦截
-    for (final m in cloudModels) {
-      if (m is Map && (m['id']?.toString() == id || m['slug']?.toString() == id)) {
-        return {
-          'id': id,
-          'name': m['name'] ?? id,
-          'display': '02 官方 - ${m['name'] ?? id}',
-          'cloud': true,
-        };
-      }
-    }
     return null;
   }
 
@@ -319,8 +315,6 @@ class AppState extends ChangeNotifier {
     config = await api.getJson('/api/config');
     providers = (config['providers'] is List ? config['providers'] as List : []);
     models = (config['models'] is List ? config['models'] as List : []);
-    // 清理旧版残留的官方 provider 模型：官方模型现由云端 /api/models 统一提供
-    models.removeWhere((m) => m['provider_id'] == 'darling-official');
     settings = ((config['settings'] ?? {}) as Map).cast<String, dynamic>();
     conversations = (config['conversations'] is List ? config['conversations'] as List : []);
     activeConvId = config['active_conv'] as String?;
@@ -333,15 +327,12 @@ class AppState extends ChangeNotifier {
     }
     _renderFromHist();
     notifyListeners();
-    // 已登录用户启动后自动拉取云端模型/额度，避免重启后云端模型解析为空
-    if (cloudLoggedIn) refreshCloud();
   }
 
   Future<void> reload() async {
     config = await api.getJson('/api/config');
     providers = (config['providers'] is List ? config['providers'] as List : []);
     models = (config['models'] is List ? config['models'] as List : []);
-    models.removeWhere((m) => m['provider_id'] == 'darling-official');
     settings = ((config['settings'] ?? {}) as Map).cast<String, dynamic>();
     conversations = (config['conversations'] is List ? config['conversations'] as List : []);
     activeConvId = config['active_conv'] as String?;
@@ -499,24 +490,6 @@ class AppState extends ChangeNotifier {
     await reload();
     messages = [];
     notifyListeners();
-  }
-
-  /// 模型切换弹窗（斜杠命令 /model 用）
-  Future<void> switchModelDialog(BuildContext context) async {
-    await showDialog(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('切换模型'),
-        content: SizedBox(
-          width: 420,
-          height: 430,
-          child: ModelPickerPanel(state: this, onClose: () => Navigator.pop(ctx)),
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('关闭')),
-        ],
-      ),
-    );
   }
 
   /// 导出当前对话为文件。format: 'md' / 'json' / 'html'。
@@ -759,7 +732,7 @@ class AppState extends ChangeNotifier {
           messages.last.kind = MsgKind.error;
           messages.last.text = (r['data']['error'] ?? '请求失败').toString();
         }
-        // 不限额度后无需每次对话后刷新云端额度/模型（减少慢请求）
+        await refreshCloud();
       } catch (e) {
         messages.last.kind = MsgKind.error;
         messages.last.text = '网络错误：$e';
@@ -860,7 +833,11 @@ class AppState extends ChangeNotifier {
 
   Future<void> setThemeMode(String mode) async {
     settings['theme_mode'] = mode;
-    await saveSettings();
+    // 立即刷新界面，离线/后端未启动时也能切换主题
+    notifyListeners();
+    try {
+      await saveSettings();
+    } catch (_) {}
     notifyListeners();
   }
 
