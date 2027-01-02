@@ -1,3 +1,6 @@
+import 'dart:async';
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -438,14 +441,18 @@ class _AiPanelState extends State<AiPanel> {
 
   Widget _buildMessages(VSCodePalette p, Color accent) {
     final children = <Widget>[];
-    if (ai.messages.isEmpty && !ai.isStreaming && ai.queuedTexts.isEmpty) {
+    final inTurn = ai.turnStartedAt != null && ai.turnFinishedAt == null;
+    if (ai.messages.isEmpty &&
+        !ai.isWorking &&
+        !inTurn &&
+        ai.queuedTexts.isEmpty) {
       children.add(_buildWelcome(p, accent));
     } else {
       for (final m in ai.messages) {
         if (m.role == 'system' || m.internal) continue;
         if (m.role == 'user') {
           if (m.content.startsWith(kCommandResultTag)) {
-            children.add(_CommandResultCard(
+            children.add(_CommandRunTile(
               palette: p,
               accent: accent,
               text: m.content,
@@ -477,15 +484,26 @@ class _AiPanelState extends State<AiPanel> {
       for (final q in ai.queuedTexts) {
         children.add(_QueuedBubble(palette: p, accent: accent, text: q));
       }
-      // 正在流式生成的消息
-      if (ai.isStreaming) {
+      // 正在流式生成的正文（尚未吐字时由 _TurnStatus 展示思考动画）
+      if (ai.isStreaming && ai.streamText.isNotEmpty) {
         children.add(_AssistantMessage(
           palette: p,
           accent: accent,
-          text: ai.streamText.isEmpty ? '正在思考…' : ai.streamText,
+          text: ai.streamText,
           streaming: true,
           onApplyCode: widget.onApplyCode,
           onApplyPipeline: (_) {},
+        ));
+      }
+      // 思考 / 执行状态头：动画思考点、已处理耗时、后台命令状态
+      if (inTurn || ai.runningCommands > 0) {
+        children.add(_TurnStatus(
+          palette: p,
+          accent: accent,
+          ai: ai,
+          showAvatar: ai.isStreaming &&
+              ai.streamText.isEmpty &&
+              ai.runningCommands == 0,
         ));
       }
     }
@@ -506,8 +524,7 @@ class _AiPanelState extends State<AiPanel> {
     );
     final result = await ai.runLocalCommand(cmd);
     if (!mounted) return;
-    await ai.appendCommandResult(result);
-    ai.send('请根据以上命令执行结果继续任务。');
+    await ai.continueFromCommandResult(result);
   }
 
   Widget _buildWelcome(VSCodePalette p, Color accent) {
@@ -884,29 +901,45 @@ class _QuickActionState extends State<_QuickAction> {
   }
 }
 
-String _fmtTime(double ts) {
-  final d = DateTime.fromMillisecondsSinceEpoch(ts.round());
-  String two(int v) => v.toString().padLeft(2, '0');
-  return '${two(d.hour)}:${two(d.minute)}';
+/// 命令摘要（单行显示，过长截断）。
+String summarizeCommand(String cmd) {
+  final s = cmd.replaceAll('\r', ' ').replaceAll('\n', ' ').trim();
+  return s.length > 48 ? '${s.substring(0, 48)}…' : s;
 }
 
-/// 本地命令执行结果的紧凑可展开卡片：避免长输出在对话区刷屏。
-class _CommandResultCard extends StatefulWidget {
+/// 从「退出码: 0  耗时: 128ms」提取紧凑状态文案。
+String compactCommandMeta(String meta) {
+  final code = RegExp(r'退出码:\s*(-?\d+)').firstMatch(meta)?.group(1) ?? '';
+  final ms = RegExp(r'耗时:\s*(\d+)ms').firstMatch(meta)?.group(1) ?? '';
+  if (code.isEmpty) return meta;
+  return ms.isEmpty ? '退出码 $code' : '$code · ${ms}ms';
+}
+
+/// 格式化任务已处理时长。
+String formatElapsedSeconds(int seconds) {
+  if (seconds < 60) return '${seconds}s';
+  final m = seconds ~/ 60;
+  final r = seconds % 60;
+  return r == 0 ? '${m}m' : '${m}m ${r.toString().padLeft(2, '0')}s';
+}
+
+/// 单行命令工具条：默认只占一行，点击展开完整命令与输出。
+class _CommandRunTile extends StatefulWidget {
   final VSCodePalette palette;
   final Color accent;
   final String text;
 
-  const _CommandResultCard({
+  const _CommandRunTile({
     required this.palette,
     required this.accent,
     required this.text,
   });
 
   @override
-  State<_CommandResultCard> createState() => _CommandResultCardState();
+  State<_CommandRunTile> createState() => _CommandRunTileState();
 }
 
-class _CommandResultCardState extends State<_CommandResultCard> {
+class _CommandRunTileState extends State<_CommandRunTile> {
   bool _expanded = false;
   bool _copied = false;
 
@@ -932,7 +965,6 @@ class _CommandResultCardState extends State<_CommandResultCard> {
     }
     final fullBody = body.toString().trim();
     final bodyLines = fullBody.isEmpty ? const <String>[] : fullBody.split('\n');
-    final preview = bodyLines.take(3).join('\n');
     final ok = meta.contains('退出码: 0');
     final okColor = p.isDark ? const Color(0xFF3FB950) : const Color(0xFF16825D);
     final failColor = p.isDark ? const Color(0xFFF48771) : const Color(0xFFC72E29);
@@ -947,99 +979,358 @@ class _CommandResultCardState extends State<_CommandResultCard> {
 
     return Container(
       width: double.infinity,
-      margin: const EdgeInsets.only(bottom: 10, top: 2),
+      margin: const EdgeInsets.only(bottom: 7, top: 2),
       decoration: BoxDecoration(
         color: p.isDark ? const Color(0xFF161B22) : const Color(0xFFF6F8FA),
-        borderRadius: BorderRadius.circular(5),
-        border: Border.all(color: alphaColor(statusColor, 0.35)),
+        borderRadius: BorderRadius.circular(4),
+        border: Border.all(
+            color: alphaColor(statusColor, p.isDark ? 0.28 : 0.22)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Container(
-            height: 27,
-            padding: const EdgeInsets.only(left: 8, right: 3),
-            decoration: BoxDecoration(
-              color: alphaColor(statusColor, p.isDark ? 0.10 : 0.07),
-              borderRadius: const BorderRadius.only(
-                topLeft: Radius.circular(4),
-                topRight: Radius.circular(4),
-              ),
-              border: Border(
-                bottom: BorderSide(color: alphaColor(statusColor, 0.22)),
-              ),
-            ),
-            child: Row(
-              children: [
-                Icon(Icons.terminal, size: 13, color: statusColor),
-                const SizedBox(width: 5),
-                Text('本地命令执行',
-                    style: TextStyle(
-                        fontSize: 11,
-                        fontWeight: FontWeight.w600,
-                        color: p.editorFg)),
-                const Spacer(),
-                _TinyAction(
-                  palette: p,
-                  icon: _copied ? Icons.check : Icons.copy_rounded,
-                  label: _copied ? '已复制' : '复制',
-                  onTap: () {
-                    Clipboard.setData(ClipboardData(text: widget.text));
-                    setState(() => _copied = true);
-                  },
-                ),
-                if (bodyLines.length > 3)
-                  _TinyAction(
-                    palette: p,
-                    icon: _expanded ? Icons.expand_less : Icons.expand_more,
-                    label: _expanded ? '收起' : '展开输出',
-                    onTap: () => setState(() => _expanded = !_expanded),
+          InkWell(
+            borderRadius: BorderRadius.circular(4),
+            onTap: () => setState(() => _expanded = !_expanded),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+              child: Row(
+                children: [
+                  Icon(ok ? Icons.check_circle_outline : Icons.error_outline,
+                      size: 14, color: statusColor),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      '执行命令：${summarizeCommand(command)}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 11.5, color: p.editorFg),
+                    ),
                   ),
-              ],
+                  const SizedBox(width: 6),
+                  Text(
+                    compactCommandMeta(meta),
+                    style: TextStyle(
+                        fontSize: 10, color: alphaColor(p.editorFg, 0.48)),
+                  ),
+                  if (bodyLines.isNotEmpty) ...[
+                    const SizedBox(width: 5),
+                    Text('${bodyLines.length} 行',
+                        style: TextStyle(
+                            fontSize: 10, color: alphaColor(p.editorFg, 0.38))),
+                  ],
+                  const SizedBox(width: 3),
+                  Icon(_expanded ? Icons.expand_less : Icons.expand_more,
+                      size: 14, color: alphaColor(p.editorFg, 0.55)),
+                ],
+              ),
             ),
           ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(9, 7, 9, 7),
+          if (_expanded) ...[
+            Divider(height: 1, color: alphaColor(p.sideBarFg, 0.10)),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(10, 7, 8, 8),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(child: SelectableText('\$ $command', style: mono)),
+                      const SizedBox(width: 6),
+                      _TinyAction(
+                        palette: p,
+                        icon: _copied ? Icons.check : Icons.copy_rounded,
+                        label: _copied ? '已复制' : '复制',
+                        onTap: () {
+                          Clipboard.setData(ClipboardData(text: widget.text));
+                          setState(() => _copied = true);
+                        },
+                      ),
+                    ],
+                  ),
+                  if (meta.isNotEmpty) ...[
+                    const SizedBox(height: 3),
+                    Text(meta,
+                        style: TextStyle(
+                            fontSize: 10.5,
+                            color: alphaColor(p.editorFg, 0.55))),
+                  ],
+                  if (fullBody.isNotEmpty) ...[
+                    const SizedBox(height: 6),
+                    Container(
+                      constraints: const BoxConstraints(maxHeight: 220),
+                      child: SingleChildScrollView(
+                        child: SelectableText(fullBody, style: mono),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+/// 思考时的三连跳动圆点动画。
+class _ThinkingDots extends StatelessWidget {
+  final AnimationController ctrl;
+  final VSCodePalette palette;
+  final Color accent;
+  final String label;
+
+  const _ThinkingDots({
+    required this.ctrl,
+    required this.palette,
+    required this.accent,
+    required this.label,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: ctrl,
+      builder: (context, _) {
+        return Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              label,
+              style: TextStyle(
+                  fontSize: 11.5, color: alphaColor(palette.editorFg, 0.72)),
+            ),
+            const SizedBox(width: 5),
+            for (var i = 0; i < 3; i++) ...[
+              Builder(builder: (_) {
+                final phase = (ctrl.value - i / 3) % 1.0;
+                final wave = 0.5 - 0.5 * math.cos(phase * math.pi * 2);
+                return Container(
+                  width: 5,
+                  height: 5,
+                  margin: const EdgeInsets.symmetric(horizontal: 1.5),
+                  transform: Matrix4.translationValues(0, -2.5 * wave, 0),
+                  decoration: BoxDecoration(
+                    color: alphaColor(accent, 0.25 + 0.75 * wave),
+                    shape: BoxShape.circle,
+                  ),
+                );
+              }),
+            ],
+          ],
+        );
+      },
+    );
+  }
+}
+
+/// 流式输出末尾的呼吸闪烁光标。
+class _BlinkingCaret extends StatefulWidget {
+  final Color accent;
+  const _BlinkingCaret({required this.accent});
+
+  @override
+  State<_BlinkingCaret> createState() => _BlinkingCaretState();
+}
+
+class _BlinkingCaretState extends State<_BlinkingCaret>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _ctrl;
+  late final Animation<double> _curve;
+
+  @override
+  void initState() {
+    super.initState();
+    _ctrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 900),
+    )..repeat(reverse: true);
+    _curve = CurvedAnimation(parent: _ctrl, curve: Curves.easeInOut);
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: _curve,
+      builder: (context, _) => Opacity(
+        opacity: 0.18 + 0.82 * _curve.value,
+        child: Container(
+          width: 7,
+          height: 13,
+          decoration: BoxDecoration(
+            color: widget.accent,
+            borderRadius: BorderRadius.circular(1),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 一轮任务的进行中状态：已处理耗时、思考动画、命令与后台任务数。
+class _TurnStatus extends StatefulWidget {
+  final VSCodePalette palette;
+  final Color accent;
+  final AiController ai;
+  final bool showAvatar;
+
+  const _TurnStatus({
+    required this.palette,
+    required this.accent,
+    required this.ai,
+    required this.showAvatar,
+  });
+
+  @override
+  State<_TurnStatus> createState() => _TurnStatusState();
+}
+
+class _TurnStatusState extends State<_TurnStatus>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _ctrl;
+  Timer? _tick;
+  int _seconds = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    // 必须在 initState 中创建：否则组件挂载后立即移除时，dispose 访问
+    // late final 会延迟创建 ticker，触发 "deactivated widget's ancestor" 异常。
+    _ctrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 1300),
+    )..repeat();
+    _tick = Timer.periodic(const Duration(seconds: 1), (_) => _refreshElapsed());
+    _refreshElapsed();
+  }
+
+  @override
+  void didUpdateWidget(covariant _TurnStatus oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.ai.turnStartedAt != widget.ai.turnStartedAt) {
+      _seconds = 0;
+      _refreshElapsed();
+    }
+  }
+
+  @override
+  void dispose() {
+    _tick?.cancel();
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  void _refreshElapsed() {
+    final start = widget.ai.turnStartedAt;
+    if (start == null) return;
+    final s = DateTime.now().difference(start).inSeconds;
+    if (s != _seconds && mounted) setState(() => _seconds = s);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = widget.palette;
+    final ai = widget.ai;
+    final running = ai.runningCommands;
+    return Container(
+      width: double.infinity,
+      margin: const EdgeInsets.only(bottom: 10, top: 2),
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 7),
+      decoration: BoxDecoration(
+        color: p.isDark ? const Color(0xFF161B22) : const Color(0xFFF6F8FA),
+        borderRadius: BorderRadius.circular(5),
+        border: Border.all(color: alphaColor(p.sideBarFg, 0.11)),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.center,
+        children: [
+          if (widget.showAvatar) ...[
+            DztMark(size: 16),
+            const SizedBox(width: 7),
+          ],
+          Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text('\$ $command',
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: mono),
-                if (meta.isNotEmpty) ...[
-                  const SizedBox(height: 3),
-                  Text(meta,
-                      style: TextStyle(
-                        fontSize: 10.5,
-                        color: alphaColor(p.editorFg, 0.55),
-                      )),
-                ],
-                if (fullBody.isNotEmpty) ...[
-                  const SizedBox(height: 6),
-                  Container(
-                    constraints: _expanded
-                        ? const BoxConstraints(maxHeight: 220)
-                        : null,
-                    child: SingleChildScrollView(
-                      child: SelectableText(
-                        _expanded ? fullBody : preview,
-                        style: mono,
-                      ),
-                    ),
-                  ),
-                  if (!_expanded && bodyLines.length > 3)
-                    Padding(
-                      padding: const EdgeInsets.only(top: 3),
-                      child: Text(
-                        '… 共 ${bodyLines.length} 行，点击右上角「展开输出」查看',
+                Row(
+                  children: [
+                    if (widget.showAvatar) ...[
+                      Text(
+                        'DZT AI',
                         style: TextStyle(
-                          fontSize: 10,
-                          color: alphaColor(p.editorFg, 0.45),
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w700,
+                            color: p.sideBarFg),
+                      ),
+                      const SizedBox(width: 8),
+                    ],
+                    Text(
+                      '已处理 ${formatElapsedSeconds(_seconds)}',
+                      style: TextStyle(
+                          fontSize: 10.5, color: alphaColor(p.sideBarFg, 0.5)),
+                    ),
+                    if (ai.queuedTexts.isNotEmpty) ...[
+                      const SizedBox(width: 6),
+                      Text(
+                        '· 队列 ${ai.queuedTexts.length}',
+                        style: TextStyle(
+                            fontSize: 10.5,
+                            color: alphaColor(p.sideBarFg, 0.45)),
+                      ),
+                    ],
+                    const Spacer(),
+                    if (running > 0)
+                      SizedBox(
+                        width: 11,
+                        height: 11,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 1.6,
+                          valueColor: AlwaysStoppedAnimation(widget.accent),
                         ),
                       ),
-                    ),
-                ],
+                  ],
+                ),
+                const SizedBox(height: 5),
+                if (running > 0) ...[
+                  Row(
+                    children: [
+                      Icon(Icons.terminal, size: 13, color: widget.accent),
+                      const SizedBox(width: 5),
+                      Expanded(
+                        child: Text(
+                          '执行命令：${summarizeCommand(ai.activeCommand ?? '')}',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(fontSize: 11.5, color: p.editorFg),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 3),
+                  Row(
+                    children: [
+                      Icon(Icons.timelapse, size: 12, color: widget.accent),
+                      const SizedBox(width: 5),
+                      Text(
+                        '$running 个后台任务运行中',
+                        style: TextStyle(fontSize: 10.5, color: widget.accent),
+                      ),
+                    ],
+                  ),
+                ] else
+                  _ThinkingDots(
+                    ctrl: _ctrl,
+                    palette: p,
+                    accent: widget.accent,
+                    label: ai.streamText.isEmpty ? '正在思考' : '正在生成回复',
+                  ),
               ],
             ),
           ),
@@ -1298,7 +1589,7 @@ class _AssistantContent extends StatelessWidget {
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Container(width: 7, height: 13, color: accent),
+            _BlinkingCaret(accent: accent),
           ],
         ),
       ));

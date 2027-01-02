@@ -121,6 +121,15 @@ class AiController extends ChangeNotifier {
   String streamText = '';
   String? lastError;
 
+  // 任务执行态（供界面展示思考动画、已处理耗时、后台命令状态）
+  int runningCommands = 0;
+  String? activeCommand;
+  DateTime? turnStartedAt;
+  DateTime? turnFinishedAt;
+  final List<Process> _runningProcesses = [];
+
+  bool get isWorking => _streaming || runningCommands > 0;
+
   // 生成中再发送的默认行为：queue=排队等待；interject=直接插话（打断当前生成）
   String busySendMode = 'queue';
 
@@ -484,6 +493,11 @@ class AiController extends ChangeNotifier {
     _stopRequested = false;
     streamText = '';
     lastError = null;
+    // 整条任务链（含自动执行命令后的继续轮次）共用同一起始时间
+    if (_autoRunDepth == 0) {
+      turnStartedAt = DateTime.now();
+      turnFinishedAt = null;
+    }
     notifyListeners();
 
     // 1. 用户消息立即写入本地上下文
@@ -547,6 +561,8 @@ class AiController extends ChangeNotifier {
       // 用户在生成中点击停止 / 插话时，不再自动执行本轮回复里的命令
       if (wasStopped) {
         _autoRunDepth = 0;
+        turnFinishedAt = DateTime.now();
+        notifyListeners();
         return;
       }
     }
@@ -559,7 +575,9 @@ class AiController extends ChangeNotifier {
       if (cmds.isNotEmpty) {
         _autoRunDepth++;
         for (final cmd in cmds.take(3)) {
+          if (_stopRequested) break;
           final result = await runLocalCommand(cmd);
+          if (_stopRequested) break;
           await store.appendMessage(conversationId, result);
           messages.add(result);
           notifyListeners();
@@ -575,6 +593,10 @@ class AiController extends ChangeNotifier {
       }
     }
     _autoRunDepth = 0;
+    if (runningCommands == 0) {
+      turnFinishedAt = DateTime.now();
+      notifyListeners();
+    }
   }
 
   String? _lastAssistantContent;
@@ -587,9 +609,20 @@ class AiController extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// 按需执行后回灌结果并让 AI 继续（内部提示，不在对话区刷屏）。
+  Future<void> continueFromCommandResult(ChatMessage result) async {
+    await appendCommandResult(result);
+    await _runTurn(kInternalContinueText, internal: true);
+  }
+
   /// 执行一条本地命令（shell），返回写回上下文的结果消息。
   Future<ChatMessage> runLocalCommand(String cmd) async {
     final sw = Stopwatch()..start();
+    runningCommands++;
+    activeCommand = cmd;
+    Process? proc;
+    Timer? killer;
+    notifyListeners();
     String stdout_ = '';
     String stderr_ = '';
     int code = -1;
@@ -602,12 +635,13 @@ class AiController extends ChangeNotifier {
             : 'chcp 65001 >nul && $cmd')
         : 'export LC_ALL=C.UTF-8 2>/dev/null; $cmd';
     try {
-      final proc = Platform.isWindows
+      proc = Platform.isWindows
           ? await Process.start('cmd', ['/c', effectiveCmd], runInShell: false)
           : await Process.start('/bin/sh', ['-c', effectiveCmd]);
-      final killer = Timer(const Duration(seconds: 120), () {
+      _runningProcesses.add(proc);
+      killer = Timer(const Duration(seconds: 120), () {
         timedOut = true;
-        proc.kill(ProcessSignal.sigkill);
+        proc?.kill(ProcessSignal.sigkill);
       });
       final so = await const Utf8Decoder(allowMalformed: true)
           .bind(proc.stdout)
@@ -616,17 +650,22 @@ class AiController extends ChangeNotifier {
           .bind(proc.stderr)
           .fold<String>('', (a, b) => a + b);
       code = await proc.exitCode;
-      killer.cancel();
       stdout_ = so;
       stderr_ = se;
     } catch (e) {
       stderr_ = e.toString();
+    } finally {
+      killer?.cancel();
+      if (proc != null) _runningProcesses.remove(proc);
+      runningCommands = (runningCommands - 1).clamp(0, 32);
+      if (runningCommands == 0) activeCommand = null;
+      notifyListeners();
     }
     sw.stop();
     String trimOut(String s, int max) {
       s = sanitizeDisplayText(s).trim();
       if (s.length > max) {
-        return s.substring(0, max) + '\n…（输出过长，已截断）';
+        return '${s.substring(0, max)}\n…（输出过长，已截断）';
       }
       return s;
     }
@@ -657,7 +696,14 @@ class AiController extends ChangeNotifier {
     _stopRequested = true;
     _queue.clear();
     _autoRunDepth = 0;
+    // 同时终止正在执行的本地命令，避免停止后仍在后台跑
+    for (final p in List<Process>.from(_runningProcesses)) {
+      try {
+        p.kill(ProcessSignal.sigkill);
+      } catch (_) {}
+    }
     client.cancel();
+    turnFinishedAt = DateTime.now();
     notifyListeners();
   }
 
